@@ -21,14 +21,15 @@ aws sts get-caller-identity
 ```
 The last line must print your account and user.
 
-**2. Find a backup.** If the hourly S3 backup was set up (README, "Hourly backup to S3"), skip to step 3: you restore straight from the bucket in step 6, with `S3_BUCKET=<bucket> scripts/restore-from-s3.sh`. Otherwise put your newest file where the script looks.
-
-**2a. (without S3)**
+**2. Check a backup exists.** This needs no cluster, only your AWS login. It reads the bucket name from `k8s/backup.local.env`.
 ```bash
-mkdir -p ~/prism-backups
-ls -lt ~/prism-backups
+cd /Users/stephanjoseph/Documents/Proposals/Prism/damo-estimator-workflow
+scripts/backup-age.sh
+scripts/restore-from-s3.sh --list
 ```
-You should see your `prism-backup-*.tgz` files, newest first. If the folder is empty, only the first admin will come back. Find your backup first.
+The age shows when the last hourly backup ran (it stops growing once the cluster is gone, so "5 hours" is normal after a deletion). The list should show the newest 12. If the bucket cannot be read, the message says so and is not the same as "no backups".
+
+If there is no S3 backup, put a backup file from `backup-data.sh` in `~/prism-backups/` and the rebuild script restores that instead.
 
 **3. Check everything without creating anything.**
 ```bash
@@ -41,7 +42,7 @@ It must end with "Checks passed". Fix whatever it names before you go on.
 ```bash
 scripts/rebuild-prism.sh
 ```
-It asks for the secrets silently, then asks you to type `yes` to create the cluster. When it offers to restore the backup, type `yes` again.
+It asks for the secrets silently, then asks you to type `yes` to create the cluster. It restores the newest hourly backup from the bucket (type `yes` when it asks), gives the new nodes permission to write to the bucket, applies the hourly backup schedule and runs one test backup. Look for `backup ok:` near the end.
 
 **5. If it stops partway.** It prints what failed. Fix the cause, then continue:
 ```bash
@@ -63,11 +64,18 @@ scripts/restore-data.sh ~/prism-backups/<the file>
 
 **7. Fix git.** The cluster has the new Library address; git still has the old one. Put the new Library address in `LIBRARY_URL` in `k8s/deployment.yaml` and commit it.
 
+**7a. Prove the new cluster is backing up.** The rebuild script ran one test backup. Check it and wait for the next hour:
+```bash
+scripts/backup-age.sh
+kubectl -n prism-damo get cronjob prism-backup
+```
+The age should be a few minutes now, and `LAST SCHEDULE` should show a run after the next top of the hour.
+
 **8. Tell the team.** Send the new App address. Everyone is signed out and must sign in again. Anyone added after your last backup needs a new account.
 
 **9. The Library's data.** Its curated deals are not restored. Its volume starts empty and only loads the samples. Re-enter them, or restore from a Library backup if you have one.
 
-**10. Back up again straight away**, once step 6 passes. Run it from the backups folder so the file lands there:
+**10. Back up again straight away**, once step 6 passes. The hourly job does this by itself, but a by-hand copy is a cheap second one. Run it from the backups folder so the file lands there:
 ```bash
 cd ~/prism-backups
 /Users/stephanjoseph/Documents/Proposals/Prism/damo-estimator-workflow/scripts/backup-data.sh
@@ -156,3 +164,10 @@ The age is a few minutes right after step 6, and below 3 hours afterwards. `LAST
 **If a step fails:** `AccessDenied` means the step 3 policy is missing or too new (wait a minute). `Unable to locate credentials` means nodes block the node role for pods and a pod-level role is needed. A `Pending` pod: `kubectl -n prism-damo describe pod -l app=prism-backup | tail -15`.
 
 **After a cluster rebuild** `scripts/rebuild-prism.sh` restores from the bucket and re-applies the schedule (it reads `k8s/backup.local.env`). The bucket and its files survive the cluster.
+
+## Practising this without touching the live cluster
+
+Run the whole rebuild while the real cluster is still alive to prove it works. It builds a second cluster with a date-based name, so the live one is untouched. Three cautions:
+- The practice cluster's hourly job writes to the **same bucket folder** as the real one. Delete the practice cluster within the hour, or change `S3_PREFIX` in `k8s/backup.local.env` before you start and change it back after. Otherwise a restore may pick a practice backup as the newest.
+- Your `kubectl` then points at the practice cluster. Switch back with `kubectl config get-contexts` and `kubectl config use-context <the real one>` before you touch the live site.
+- It bills until you delete it: `eksctl delete cluster --name <name> --region ap-southeast-1`.

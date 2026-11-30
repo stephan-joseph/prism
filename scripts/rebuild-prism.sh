@@ -154,7 +154,17 @@ fi
 # ---- 7b. the hourly backup schedule ----
 STEP="restoring the hourly backup schedule"; say "Hourly backup to S3"
 if [ -f "$APP_DIR/k8s/backup.local.env" ]; then
-  "$APP_DIR/scripts/apply-backup.sh" || echo "The backup schedule was not applied. Run scripts/apply-backup.sh --test once the cluster is ready." >&2
+  # The nodes of a new cluster have a new role, so the permission to write to the backup bucket must be given again.
+  # Without it the hourly job is denied every hour and nothing says so.
+  BK="$(sed -n 's/^S3_BUCKET=//p' "$APP_DIR/k8s/backup.local.env" | head -1)"
+  if [ -n "$BK" ] && [ -n "${ROLE:-}" ]; then
+    aws iam put-role-policy --role-name "$ROLE" --policy-name prism-backup --policy-document \
+      "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::$BK/prism/*\"},{\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\"],\"Resource\":\"arn:aws:s3:::$BK\"}]}" \
+      || echo "WARNING: could not give the nodes access to s3://$BK. The hourly backup will be denied until you do (RUNBOOK, 'Set up the hourly backup', step 3)." >&2
+  else
+    echo "WARNING: no node role or bucket name found, so the nodes were not given access to the backup bucket." >&2
+  fi
+  "$APP_DIR/scripts/apply-backup.sh" --test || echo "The backup schedule or its first test run failed. Run scripts/apply-backup.sh --test and read the log." >&2
 else
   echo "No k8s/backup.local.env, so the hourly backup schedule was not applied. See the README, Hourly backup to S3."
 fi
