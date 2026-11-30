@@ -23,7 +23,7 @@ NAME="${NAME_ARG:-${CLUSTER_NAME:-prism-$(date +%m%d)}}"
 STEP="checking"; CREATED=0; ENVF=""
 die() { echo "Stopped: $*" >&2; exit 1; }
 say() { echo; echo "==> $*"; }
-cleanup() { [ -n "$ENVF" ] && rm -f "$ENVF"; }
+cleanup() { [ -z "$ENVF" ] || rm -f "$ENVF"; return 0; }   # must always succeed, or the exit trap reports a false failure
 on_error() {
   local code=$?
   echo >&2; echo "FAILED during: $STEP (exit $code)" >&2
@@ -51,6 +51,24 @@ EXISTS=0; if eksctl get cluster --name "$NAME" --region "$REGION" >/dev/null 2>&
 LATEST=""
 if [ -d "$BACKUP_DIR" ]; then LATEST="$(ls -t "$BACKUP_DIR"/prism-backup-*.tgz 2>/dev/null | head -1 || true)"; fi
 if [ -n "$LATEST" ]; then echo "Latest backup: $LATEST"; else echo "No backup in $BACKUP_DIR. Only the first admin will exist after the rebuild."; fi
+# the S3 backup is what a rebuild restores from, so check it can be read and how old it is
+LOCALENV_CHECK="$APP_DIR/k8s/backup.local.env"
+if [ -f "$LOCALENV_CHECK" ]; then
+  SB="$(sed -n 's/^S3_BUCKET=//p' "$LOCALENV_CHECK" | head -1)"
+  if [ -n "$SB" ]; then
+    # a stale or unreadable backup is a finding to report, not a failure of this script: run it where the error trap cannot fire
+    AGE_OUT="$( (trap - ERR; set +e; S3_BUCKET="$SB" "$APP_DIR/scripts/backup-age.sh" 2>&1; echo "__rc=$?") )"
+    AGE_RC="${AGE_OUT##*__rc=}"; AGE_OUT="${AGE_OUT%__rc=*}"
+    if [ "$AGE_RC" = 0 ]; then echo "S3 backup (s3://$SB): $AGE_OUT"
+    elif printf '%s' "$AGE_OUT" | grep -q "^Newest backup"; then
+      # old is normal when the cluster has been gone for a while: the hourly job stopped with it. The restore uses this one.
+      echo "S3 backup (s3://$SB): $(printf '%s' "$AGE_OUT" | head -1)"
+      echo "    That is the last backup before the old cluster stopped. The restore will use it. Anything saved after it is not in it."
+    else echo "WARNING: the S3 backup in s3://$SB could not be read:"; echo "$AGE_OUT" | head -3 | sed 's/^/    /'; fi
+  fi
+else
+  echo "No k8s/backup.local.env, so the rebuild will not use S3. It will use the local backup above."
+fi
 echo "Cluster: $NAME in $REGION. App: $APP_DIR. Library: $LIB_DIR."
 [ "$CHECK" = 1 ] && { echo; echo "Checks passed. Nothing was created."; exit 0; }
 
