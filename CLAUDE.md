@@ -33,6 +33,8 @@ Open `index.html` in a browser for the calculators. Extraction needs it served o
 python3 -m http.server 8000
 ```
 
+Restore safety checks (no cluster needed): `scripts/test-restore.sh`.
+
 Server checks (extraction handlers, sign-in, roles, the gate, estimates and sharing; 87 checks; needs `npm install` once): `node scripts/test-server.mjs`.
 
 Self-tests (the engine's checks against the framework's worked examples, plus invariants and feature tests). Expect every test to pass; the count is 251 (188 after the bottom-up method, plus 63 for several customer locations, shift limits, the gap finder and the outputs).
@@ -47,7 +49,7 @@ The extraction cleaning in `extract-prompt.mjs` (clauses, activities, option yea
 
 ## Deploy
 
-The live site runs as a Docker image on the owner's AWS EKS cluster `prism2`, namespace `prism-damo` (`Dockerfile`, `server/server.mjs`, `k8s/`). Build a multi-arch image, push it to `stejose/prism:<tag>`, change the tag in `k8s/deployment.yaml` (commit "Deploy image <tag>") and have the owner run `kubectl apply`. My shell has no cluster login. Netlify (`netlify/functions/`, `netlify.toml`) is the older route and is kept in step by the shared `extract-prompt.mjs`.
+The live site runs as a Docker image on the owner's AWS EKS cluster `prism-1130` (rebuilt on 30 Nov 2026; check `kubectl config current-context`), namespace `prism-damo` (`Dockerfile`, `server/server.mjs`, `k8s/`). Build a multi-arch image, push it to `stejose/prism:<tag>`, change the tag in `k8s/deployment.yaml` (commit "Deploy image <tag>") and have the owner run `kubectl apply`. My shell has no cluster login. Netlify (`netlify/functions/`, `netlify.toml`) is the older route and is kept in step by the shared `extract-prompt.mjs`.
 
 Settings come from the Secret `prism-secrets` (never in the repo): `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `INTAKE_PASSPHRASE` (used only while sign-in is off), `USAGE_ADMIN_KEY` (optional), and for sign-in `SESSION_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`. The Deployment sets `ANTHROPIC_BASE_URL`, `EXTRACTION_MODEL`, `LIBRARY_URL`. `k8s/pvc.yaml` holds `/data` (accounts, audit log, usage history); `fsGroup: 1000` lets the node user write to it. One replica only (`Recreate`): extraction jobs are in memory and the stores are plain files. `k8s/backup-cronjob.yaml` runs hourly in the cluster (image `stejose/prism-backup`, built from `k8s/backup-image` with `scripts/backup-to-s3.sh`; it runs beside the prism pod because the EBS disk attaches to one node) and uploads `/data` to S3 under `prism/hourly` and `prism/daily`; `scripts/apply-backup.sh` applies it with the real bucket name and image tag from `k8s/backup.local.env` (git-ignored; the manifest in git holds placeholders, so never `kubectl apply` it directly); `scripts/restore-from-s3.sh` and `scripts/backup-age.sh` restore and check it (README, "Hourly backup to S3"; setup steps in RUNBOOK). `scripts/backup-data.sh` and `scripts/restore-data.sh` copy `/data` out of and back into the pod by hand (see the README, "Backup, restore and rebuilding from scratch"); back up after adding people.
 

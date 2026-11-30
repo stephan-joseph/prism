@@ -171,3 +171,15 @@ Run the whole rebuild while the real cluster is still alive to prove it works. I
 - The practice cluster's hourly job writes to the **same bucket folder** as the real one. Delete the practice cluster within the hour, or change `S3_PREFIX` in `k8s/backup.local.env` before you start and change it back after. Otherwise a restore may pick a practice backup as the newest.
 - Your `kubectl` then points at the practice cluster. Switch back with `kubectl config get-contexts` and `kubectl config use-context <the real one>` before you touch the live site.
 - It bills until you delete it: `eksctl delete cluster --name <name> --region ap-southeast-1`.
+
+## What happened on 30 November 2026 (the first real use of this runbook)
+
+The cluster and the backup bucket both vanished from the account together. The cause was not found. The cluster's address no longer resolved and the bucket returned 404. The code and the images were safe in git and on Docker Hub. The newest copy of the data was a local file from 26 November, made by `backup-data.sh`, so work saved after that was lost. The rebuild worked on the first run.
+
+Things it taught us, now fixed in the scripts:
+- A backup taken from the whole disk contains an empty `lost+found` folder. The restore refused such a file until it was told to ignore that folder (and only that one). `scripts/test-restore.sh` covers it.
+- An empty or account-less file is now refused instead of reporting "Done" after restoring nothing.
+- The rebuild script reported FAILED at the end of a good run, and `--check` had no view of the S3 backup. Both fixed.
+- The new nodes need permission to write to the bucket. The script now sets it and runs a test backup.
+
+What it did not fix: **the S3 backups lived in the same account as the cluster.** If the account's contents are wiped, both go. Keep a copy somewhere outside the account, such as an occasional download to your Mac or a bucket in another account: `aws s3 sync s3://<bucket>/prism/daily/ ~/prism-backups/s3-daily/` is the simplest.

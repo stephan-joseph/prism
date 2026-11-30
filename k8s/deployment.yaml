@@ -40,8 +40,7 @@ spec:
             - name: EXTRACTION_MODEL
               value: claude-sonnet-5-5
             - name: LIBRARY_URL
-              value: http://aa93d0400fe3448ceb299f9303352f1d-1572819596.ap-southeast-1.elb.amazonaws.com
-              value: http://aa93d0400fe3448ceb299f9303352f1d-1572819596.ap-southeast-1.elb.amazonaws.com
+              value: http://a7dfb09771f5743ffb6810cc4fa8e855-525136943.ap-southeast-1.elb.amazonaws.com
             - name: INTAKE_PASSPHRASE
               valueFrom: {secretKeyRef: {name: prism-secrets, key: INTAKE_PASSPHRASE, optional: true}}
             # Address of the Prism Library service, used by File, Add to Prism Library. Set it to the Library's address in this cluster.
