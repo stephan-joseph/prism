@@ -396,7 +396,7 @@ quiz:[
 </div>
 <div class="tip"><b>A worked check</b> 100 × 2 × 1.4 = 280 hours a month. With a 50% lever, 30% realisation and 100% efficiency: 238 hours, 42 released, 1.70 FTE, which rounds up to 2.0 at a 0.5 step.</div>
 <h2>Use cases and the catalogue</h2>
-<p>The catalogue has 29 use cases with a build effort range, duration and token cost for each. Effort is the range midpoint unless you edit it. A use case costs its build days in the year it starts, plus a one-time AI foundation build in Year 1. Hours are released from the activities that tick the use case, split equally across the ones that are live. A use case that needs another (for example the monthly report needs the dashboard) is flagged if the other is off.</p>
+<p>The catalogue has 29 use cases with a build effort range, duration and token cost for each. Effort is the range midpoint unless you edit it. A use case costs its build days in the year it starts, plus a one-time AI foundation build in Year 1. The build team in a year is the larger of the biggest single build (its effort over its working days, calendar days × 5/7) and the year's total effort over a year's productive days, so a short, heavy build needs more people than its yearly average. Edit the duration as well as the effort on the use case screen. Hours are released from the activities that tick the use case, split equally across the ones that are live. A use case that needs another (for example the monthly report needs the dashboard) is flagged if the other is off.</p>
 <h2>What moves the team each year</h2>
 <p>Step 4 splits each year's change into volume growth, more automation, activities starting or ending, hypercare ending, AI build, and floors and rounding. They add up to the change in the team.</p>
 <h2>Start from documents</h2>
@@ -459,7 +459,7 @@ quiz:[
 <li><div><b>Enhancement pool</b> (optional hours a month, separate from change requests) and <b>estate</b> (modern or complex legacy: 25% or 35% non-ticketing effort).</div></li>
 <li><div><b>L1.5, SRE and AIOps</b>: each tower asks whether they are in scope. SRE (any tower kind): you type the SRE FTE, carved out of that tower's L3, a role-mix change, not extra headcount. L1.5: you type the Product Support Engineer FTE, carved out of that tower's L2.  AIOps brings the AI engineers.</div></li>
 <li><div><b>Special roles</b> are not entered on the tower: they live in Step 5 (Skill type), together with the skills required on each shift.</div></li>
-<li><div><b>AIOps</b>: if in scope, AI engineers are added at 1 per 4 support FTE (low AI adoption) or 1 per 8 (moderate; 1:6 above 20 FTE). They are counted in Stage 3 as transformation capacity, inside the POD.</div></li>
+<li><div><b>AIOps</b>: if in scope, AI engineers are added at 1 per 4 support FTE (low AI adoption) or 1 per 8 (moderate; 1:6 above 20 FTE). On a new estimate with the use-case savings method, the figure is the larger of that ratio and the build plan from the use cases you switch on (effort and duration, built one after another); a small AIOps scope can need more engineers than the ratio gives. They are counted in Stage 3 as transformation capacity, inside the POD.</div></li>
 <li><div><b>Contract clauses served</b> (optional): tick the clauses this tower serves. This only feeds the by-clause table in Step 9 and never changes the tower's FTE. See <b>Contract clauses</b>.</div></li>
 <li><div><b>Default role</b>: every tower has one and it takes the tower's FTE: System Support Engineer for AMS, Infra Support Engineer for IMS, Data Ops Engineer for DMS, AIOps Engineer for agentic (AI platform). The base roster covers it on every shift.</div></li>
 </ol>
@@ -623,9 +623,9 @@ quiz:[
 <h2>Two ways to work out savings</h2>
 <div class="cols2">
   <div class="card"><h3>Scenario YoY %</h3>A flat % a year from Year 2 (Scenario 1/3: 13.5%, 2: 11%, 4: 17.5%), applied above the coverage floor. Simple and framework-aligned.</div>
-  <div class="card"><h3>AIOps use cases</h3>The default when AIOps is in scope. Pick what the AI engineers build (14 use cases with build effort, deflection, start year and ramp); every use case goes live from Year 1 unless you change it for all or for one. The panel shows when each use case takes effect, a chart of the combined deflection over the years, and the FTE freed, net of the engineers and whether they can build it in time. If no tower has AIOps in scope, the scenario percentage is used instead.</div>
+  <div class="card"><h3>AIOps use cases</h3>The default when AIOps is in scope. Pick what the AI engineers build (the same 29-entry catalogue as the bottom-up method, with build effort and duration, deflection, start year and ramp; you can edit effort and duration); every use case goes live from Year 1 unless you change it for all or for one. The panel shows when each use case takes effect, a chart of the combined deflection over the years, and the FTE freed, net of the engineers and whether they can build it in time. If no tower has AIOps in scope, the scenario percentage is used instead.</div>
 </div>
-<div class="warn"><b>Heads-up</b> With the default seven use cases, the portfolio usually frees less than the scenario target, and can be less than the AI engineers it takes. The verdict panel shows the net figure; use it to challenge the AIOps ratio or the use-case list.</div>
+<div class="warn"><b>Heads-up</b> With the default eight use cases, the portfolio usually frees less than the scenario target, and can be less than the AI engineers it takes. The verdict panel shows the net figure; use it to challenge the AIOps ratio or the use-case list.</div>
 <h2>Transition (optional)</h2>
 <p>Knowledge-transfer weeks (team 50% present), parallel-run weeks (full team) and a transition manager, in FTE-months. It's a one-off before service start and is <b>not</b> added to the Year 1 team.</p>
 ${tryTool(7,"Choose the term and compare the 1–5 year table.")}`},

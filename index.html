@@ -1384,8 +1384,12 @@ tr.sel td{background:var(--accent-soft)}
         <label class="inline" for="aiBuildOnly"><input type="checkbox" id="aiBuildOnly"> AI engineers build only: they leave the team after the last build year</label>
         <div class="hint" id="aiBuildHint"></div>
       </div>
+      <div class="field" id="pfCatField" style="margin-bottom:10px" hidden>
+        <div class="hint">This estimate was saved with the earlier list of 20 use cases, so its numbers have not moved. New estimates use the 29-entry catalogue, the same as the bottom-up method.</div>
+        <button type="button" class="btn" id="pfToCat">Switch to the 29-entry catalogue</button>
+      </div>
       <div class="loc-table"><table>
-        <thead><tr><th>On</th><th>Use case</th><th>Level</th><th class="r">Build, person-weeks</th><th class="r">Deflection %</th><th>Live from</th><th class="r">Ramp, months</th><th>Autonomy (agentic)</th></tr></thead>
+        <thead><tr><th>On</th><th>Use case</th><th>Level</th><th class="r" id="pfBuildTh">Build, person-weeks</th><th class="r" id="pfDurTh">Duration, days</th><th class="r">Deflection %</th><th>Live from</th><th class="r">Ramp, months</th><th>Autonomy (agentic)</th></tr></thead>
         <tbody id="pfTable"></tbody>
       </table></div>
       <h4 style="margin:16px 0 6px">When each use case takes effect</h4>
@@ -1409,6 +1413,15 @@ tr.sel td{background:var(--accent-soft)}
         <thead><tr><th>Year</th><th class="r">L2 deflection</th><th class="r">L3 deflection</th><th class="r">FTE freed</th><th class="r">Reduced</th><th class="r">Redeployed</th><th class="r">Committed</th><th class="r">Build started, pw</th></tr></thead>
         <tbody id="pfYears"></tbody>
       </table></div>
+      <div id="pfBuildBox" hidden>
+        <h4 style="margin:16px 0 6px">AI build team by year</h4>
+        <div class="hint" style="margin-bottom:6px">The same calculation as the bottom-up method. Builds that start in a year are queued one after another. The build figure is the larger of the biggest single build (its effort over its working days, calendar days × 5/7) and the year's effort over a year's productive days. The AI engineers are the larger of that and the framework ratio. The foundation counts in Year 1 (proposed).</div>
+        <div class="row" style="gap:14px;margin-bottom:8px"><label class="inline">Foundation build, engineer-days <input type="number" id="pfFoundDays" min="0" max="500" step="any" style="width:80px"></label><label class="inline">Foundation duration, calendar days <input type="number" id="pfFoundDur" min="1" max="365" step="any" style="width:80px"></label></div>
+        <div class="loc-table"><table>
+          <thead><tr><th></th><th class="r">Year 1</th><th class="r">Year 2</th><th class="r">Year 3</th><th class="r">Year 4</th><th class="r">Year 5</th></tr></thead>
+          <tbody id="pfBuildPlan"></tbody>
+        </table></div>
+      </div>
       <div class="verdict" id="pfVerdict"></div>
     </div>
 
@@ -1931,9 +1944,26 @@ const BU_LAYERS=[["run","Run O&M"],["aiRun","AI run"],["gov","Governance and del
 const BU_LAYER_NAMES={run:"Run O&M",aiRun:"AI run",gov:"Governance and delivery",ci:"Continuous improvement",transition:"Transition and hypercare",backfill:"Leave and holiday backfill",coverage:"Coverage floor top-up",managers:"Managers (SDM)",contingency:"Contingency",aiBuild:"AI build",cont:"Floors and rounding"};
 const BU_ROLES=["Service delivery lead","Technical lead","L1.5 engineer","L2 engineer","L3 engineer","Platform administrator","Database administrator","Data engineer","SRE","Security analyst","Release engineer","AI engineer","Knowledge analyst"];
 const BU_REAL={base:[30,55,75,85,90,90,90,90,90,90],lean:[15,30,45,55,60,60,60,60,60,60]};   /* share of an activity's automation lever realised by year: proposed */
+/* The AI build team, one calculation for both methods. Each build has an effort (engineer-days) and a duration (calendar days).
+   Working days in a duration are calendar days x 5/7 (proposed). A build's intensity is its effort over those working days: the share of a person it needs while it runs.
+   Builds that start in a year are queued one after another. The team needed is the larger of the biggest single intensity (no build may run faster than its duration)
+   and the year's total effort over the productive days in a year (dpf). The Year 1 foundation is one more build. Builds do not carry across year-end (proposed). */
+const AI_WORK_SHARE=5/7, AI_FOUND_DUR=30;
+function aiBuildPlan(items,o){
+  const N=Math.max(1,o.N||1), dpf=o.dpf>0?o.dpf:210, out=[];
+  for(let n=1;n<=N;n++){
+    const list=items.filter(x=>x.start===n).map(x=>({id:x.id,effort:Math.max(0,+x.effort||0),dur:Math.max(0,+x.dur||0)}));
+    if(n===1&&o.foundOn&&o.foundDays>0)list.push({id:"foundation",effort:o.foundDays,dur:o.foundDur>0?o.foundDur:AI_FOUND_DUR});
+    let days=0,peak=0,peakId="",over=false;
+    list.forEach(x=>{const wd=Math.max(1,x.dur*AI_WORK_SHARE), k=x.effort/wd;days+=x.effort;if(wd>dpf)over=true;if(k>peak){peak=k;peakId=x.id}});
+    const work=days/dpf;
+    out.push({n,days,count:list.length,intensity:peak,work,fte:Math.max(peak,work),setBy:days<=0?"":peak>=work?peakId:"work",over});
+  }
+  return out;
+}
 /* The qualifiers (coverage floor, leave backfill, and later contingency, managers, grade mix) are on for a new estimate and off for one saved before they existed, so an older estimate keeps its numbers. */
 const BU_FLAGS=["coverageOn","backfillOn","contOn","sdmOn","gradesOn"];
-function buDefaults(){return {term:{core:null,option:0},scenario:"base",aiBuild:"separate",hpf:140,effPct:90,hyperPct:10,footPct:0,step:0.5,foundDays:20,drivers:[],real:{base:BU_REAL.base.slice(),lean:BU_REAL.lean.slice()},floors:[],activities:[],uc:{},tiers:{},sdmMode:"auto",coverageOn:true,backfillOn:true,contOn:true,sdmOn:true,gradesOn:true}}
+function buDefaults(){return {term:{core:null,option:0},scenario:"base",aiBuild:"separate",hpf:140,effPct:90,hyperPct:10,footPct:0,step:0.5,foundDays:20,foundDur:AI_FOUND_DUR,buildBasis:"plan",drivers:[],real:{base:BU_REAL.base.slice(),lean:BU_REAL.lean.slice()},floors:[],activities:[],uc:{},tiers:{},sdmMode:"auto",coverageOn:true,backfillOn:true,contOn:true,sdmOn:true,gradesOn:true}}
 /* which delivery tier a role belongs to: L2 and L3 roles staff the shifts and count toward the coverage floor; managers, AI, data, release, security and database roles, and similar, are other. A guess: it is shown and editable. */
 function buTierGuess(role){const r=String(role||"");if(/service delivery|delivery lead|manager|knowledge analyst|unassigned|\bAI\b|data engineer|release engineer|security|database|\bDBA\b/i.test(r))return "other";if(/\bL3\b|technical lead|architect/i.test(r))return "L3";return "L2"}
 const buCl=(x,lo,hi,dv)=>{const v=+x;return x!==""&&x!==null&&x!==undefined&&isFinite(v)?Math.min(hi,Math.max(lo,v)):dv};
@@ -1956,7 +1986,7 @@ function cleanBU(b){
   d.term={core:core>=1&&core<=10?core:null,option:opt>=0&&opt<=5?opt:0};
   d.scenario=b.scenario==="lean"?"lean":"base";
   d.aiBuild=b.aiBuild==="inside"?"inside":"separate";
-  d.hpf=buCl(b.hpf,20,250,140);d.effPct=buCl(b.effPct,0,100,90);d.hyperPct=buCl(b.hyperPct,0,100,10);d.footPct=buCl(b.footPct,-20,100,0);d.foundDays=buCl(b.foundDays,0,500,20);
+  d.hpf=buCl(b.hpf,20,250,140);d.effPct=buCl(b.effPct,0,100,90);d.hyperPct=buCl(b.hyperPct,0,100,10);d.footPct=buCl(b.footPct,-20,100,0);d.foundDays=buCl(b.foundDays,0,500,20);d.foundDur=buCl(b.foundDur,1,365,AI_FOUND_DUR);
   d.step=[0.1,0.25,0.5,1].includes(+b.step)?+b.step:0.5;
   const curve=(a,dv)=>Array.isArray(a)&&a.length===10?a.map((v,i)=>buCl(v,0,100,dv[i])):dv.slice();
   d.real={base:curve(b.real&&b.real.base,BU_REAL.base),lean:curve(b.real&&b.real.lean,BU_REAL.lean)};
@@ -1968,8 +1998,11 @@ function cleanBU(b){
   /* a missing flag means the estimate was saved before the qualifiers existed: off, so its numbers do not move. With no activities there is nothing to preserve, so they default on, as for a new estimate. */
   const hasActs=Array.isArray(b.activities)&&b.activities.some(a=>a&&typeof a==="object");
   BU_FLAGS.forEach(f=>{d[f]=b[f]===undefined?!hasActs:b[f]===true});
+  /* a missing build basis means the estimate was saved before durations counted: keep effort over a year's days, so its numbers do not move. With no use case on there is nothing to preserve. */
+  const hasUc=!!b.uc&&typeof b.uc==="object"&&Object.values(b.uc).some(v=>v&&v.on);
+  d.buildBasis=b.buildBasis==="plan"?"plan":b.buildBasis==="days"?"days":(hasUc?"days":"plan");
   d.tiers=b.tiers&&typeof b.tiers==="object"&&!Array.isArray(b.tiers)?Object.fromEntries(Object.entries(b.tiers).filter(([k,v])=>String(k).trim()&&["L2","L3","other"].includes(v)).slice(0,60).map(([k,v])=>[String(k).trim().toLowerCase().slice(0,60),v])):{};
-  d.uc=b.uc&&typeof b.uc==="object"&&!Array.isArray(b.uc)?Object.fromEntries(Object.entries(b.uc).filter(([k,v])=>CATALOGUE.some(c=>c.cat===k)&&v&&typeof v==="object").map(([k,v])=>[k,{on:!!v.on,start:Math.round(buCl(v.start,1,10,1)),effort:v.effort===null||v.effort===undefined||v.effort===""?null:buCl(v.effort,0,1000,0)}])):{};
+  d.uc=b.uc&&typeof b.uc==="object"&&!Array.isArray(b.uc)?Object.fromEntries(Object.entries(b.uc).filter(([k,v])=>CATALOGUE.some(c=>c.cat===k)&&v&&typeof v==="object").map(([k,v])=>[k,{on:!!v.on,start:Math.round(buCl(v.start,1,10,1)),effort:v.effort===null||v.effort===undefined||v.effort===""?null:buCl(v.effort,0,1000,0),dur:v.dur===null||v.dur===undefined||v.dur===""?null:buCl(v.dur,1,365,1)}])):{};
   return d;
 }
 /* The base team from the support window, as in compute() (Step 1, [F] p.3): hours on duty x people / contracted hours, then utilisation and leave backfill.
@@ -2007,8 +2040,9 @@ function baseTeamOf(st){
 function computeBU(){
   const b=cleanBU(S.bu), acts=b.activities, N=Math.max(1,Math.min(10,(b.term.core||1)+b.term.option));
   const hpf=b.hpf, eff=b.effPct/100, hyp=b.hyperPct/100, dpf=hpf*12/8, curve=b.real[b.scenario];
-  const ucS=cat=>{const s=b.uc[cat]||{},c=CATALOGUE.find(x=>x.cat===cat);return {on:!!s.on,start:Math.max(1,s.start||1),effort:s.effort!=null?s.effort:(c.effortMin+c.effortMax)/2,custom:s.effort!=null}};
+  const ucS=cat=>{const s=b.uc[cat]||{},c=CATALOGUE.find(x=>x.cat===cat);return {on:!!s.on,start:Math.max(1,s.start||1),effort:s.effort!=null?s.effort:(c.effortMin+c.effortMax)/2,custom:s.effort!=null,dur:s.dur!=null?s.dur:(c.durMin+c.durMax)/2,durCustom:s.dur!=null}};
   const ucs=Object.fromEntries(CATALOGUE.map(c=>[c.cat,ucS(c.cat)])), ucOn=CATALOGUE.filter(c=>ucs[c.cat].on), ucIn=ucOn.filter(c=>ucs[c.cat].start<=N);
+  const buildPlan=aiBuildPlan(ucIn.filter(c=>!c.inside.some(p=>ucs[p].on)).map(c=>({id:c.cat,start:ucs[c.cat].start,effort:ucs[c.cat].effort,dur:ucs[c.cat].dur})),{N,dpf,foundOn:ucIn.length>0,foundDays:b.foundDays,foundDur:b.foundDur});
   const drv=a=>b.drivers.find(x=>x.id===a.driver);
   const idx=(a,n)=>{const g=a.scaling==="volume"?(drv(a)?drv(a).growth:0):a.scaling==="footprint"?b.footPct:0;let f=1;for(let k=2;k<=n;k++)f*=1+g/100;return f};
   const baseOf=a=>(a.qty!=null?a.qty:(drv(a)?drv(a).value:0))*a.freq*a.hpu;
@@ -2045,7 +2079,8 @@ function computeBU(){
     });
     /* a use case built inside another that is on has no separate build days; one that starts after the term is not built in it */
     y.buildDays=ucIn.reduce((s,c)=>s+(ucs[c.cat].start===n&&!c.inside.some(p=>ucs[p].on)?ucs[c.cat].effort:0),0)+(n===1&&ucIn.length?b.foundDays:0);
-    y.buildFte=y.buildDays/dpf;
+    y.plan=buildPlan[n-1];
+    y.buildFte=b.buildBasis==="plan"?y.plan.fte:y.buildDays/dpf;
     const runH=Object.values(y.roles).reduce((s,v)=>s+v,0), buildH=y.buildFte*hpf;
     /* leave and holiday backfill raises the delivery roles' hours; managers and other roles are not backfilled */
     y.rh={};y.backfillHours=0;
@@ -2295,7 +2330,7 @@ function defaults(){
 }
 function defaultsRaw(){
   return {
-    aiopsPf:{mode:"portfolio",from:1},aiBuildOnly:true,
+    aiopsPf:{mode:"portfolio",from:1,cat:true},aiBuildOnly:true,
     deal:"",active:0,method:"tower",bu:buDefaults(),
     custExtra:[],shiftLimits:{on:false,from:6.5,to:21},coverStrategy:"cost",indiaShare:null,coverCap:9,region:"eu",custLoc:"c_uk",days:5,hours:24,start:0,tz:0,fteHours:40,util1:85,minSenior:1,weekendMode:"active",support:"active",prod:{on:true,pct:12,from:2,base:3},oncall1:15,ocMode:"flat",p1PerMonth:null,p1Hours:3,standby:10,
     perShift:{L2:1,L3:1},
@@ -2569,7 +2604,7 @@ function migrate(p){
       /* estimates saved before the productivity commitment keep their own method: no commitment line, and no agentic use cases switched on */
       st.aiBuildOnly=p.aiBuildOnly===true;   /* estimates saved before this setting keep the AI engineers for the whole term */
       st.prod=p.prod&&typeof p.prod==="object"?Object.assign({on:true,pct:12,from:2,base:3},p.prod):{on:false,pct:12,from:2,base:0};
-      if(st.aiopsPf&&st.aiopsPf.uc)["agt","agr","agm","age","agq","agk"].forEach(id=>{if(!st.aiopsPf.uc[id])st.aiopsPf.uc[id]={on:false}});
+      if(st.aiopsPf&&st.aiopsPf.uc&&st.aiopsPf.cat!==true)["agt","agr","agm","age","agq","agk"].forEach(id=>{if(!st.aiopsPf.uc[id])st.aiopsPf.uc[id]={on:false}});
       if(p.support!=="active"&&p.support!=="passive")st.support=st.locations.some(l=>(l.win||[]).some(w=>w.m==="oncall"))?"passive":"active";
       return st;
     }
@@ -2769,8 +2804,28 @@ function compute(){
   const scRatio=S.aiMaturity==="moderate"?8:4;
   const autoRatio=scRatio===8&&aiBase>20?6:scRatio;
   const aiRatioN=S.aiRatio==="auto"?autoRatio:+S.aiRatio;
-  towers.forEach(t=>{t.ai=t.aiops===true?t.run/aiRatioN:0});
-  const ai2=aiBase/aiRatioN;
+  /* the scenario and the AIOps use-case portfolio come first, because a catalogue estimate sizes the AI engineers from the build plan as well as the ratio */
+  const volFte=towers.filter(t=>t.vol===true&&!t.thinOn).reduce((x,t)=>x+t.fte,0);
+  const volShare=demand>0?volFte/demand:0;
+  const volAvail=towers.length>0&&volShare>=0.5;
+  const mod=S.aiMaturity==="moderate";
+  const sc=volAvail?(mod?4:3):(mod?2:1);
+  const SC=SCENARIOS[sc];
+  const PF=pfOf(), aiFrom=PF.from>0?Math.round(PF.from):((sc===2||sc===4)?1:2);
+  const tierFte={L2:0,L3:0};let ceilW=0,ceilAcc=0;
+  aiTowers.forEach(t=>{const k=bf2*(1+rp2);tierFte.L2+=(t.fte2-t.fte1)*k;tierFte.L3+=t.fte3*k;ceilW+=t.run;ceilAcc+=t.run*(CEILING[t.kind]||50)});
+  const ceiling=ceilW>0?ceilAcc/ceilW/100:0;
+  const pfItems=ucList(PF).map(u=>{const c=PF.uc[u.id];const startY=+c.start>0?Math.round(+c.start):aiFrom+(u.wave||0);return {u,c,startY,inScope:tierFte[u.tier]>0,on:!!c.on&&tierFte[u.tier]>0}});
+  /* AI engineers: the framework ratio, or on a catalogue estimate the larger of the ratio and the build plan (aiBuildPlan, the same calculation as the bottom-up method).
+     An estimate saved with the earlier 20 use cases has no build plan and keeps the ratio alone. */
+  const aiRatioFte=aiBase/aiRatioN;
+  const buAI=cleanBU(S.bu);
+  const aiBuildItems=PF.cat&&PF.mode==="portfolio"&&aiBase>0?pfItems.filter(i=>i.on&&i.startY<=5&&!(CATALOGUE.find(x=>x.cat===i.u.id).inside.some(p=>(pfItems.find(j=>j.u.id===p)||{}).on)))
+    .map(i=>({id:i.u.id,start:i.startY,effort:(+i.c.effort>0?+i.c.effort:i.u.days)*(i.u.kind==="agentic"?(AUTO_EFF[i.c.auto||"approve"]??1):1),dur:+i.c.dur>0?+i.c.dur:i.u.dur})):null;
+  const aiPlan=aiBuildItems?aiBuildPlan(aiBuildItems,{N:5,dpf:buAI.hpf*12/8,foundOn:aiBuildItems.length>0,foundDays:buAI.foundDays,foundDur:buAI.foundDur}):null;
+  const aiYr=n=>aiPlan?Math.max(aiRatioFte,aiPlan[Math.min(5,Math.max(1,n))-1].fte):aiRatioFte;
+  const ai2=aiYr(1);
+  towers.forEach(t=>{t.ai=t.aiops!==true?0:ai2===aiRatioFte?t.run/aiRatioN:t.run/aiBase*ai2});
   const s2=s2run+ai2;
   const shareBase=roster>0?roster:1;
   locs.forEach(l=>{
@@ -2805,12 +2860,6 @@ function compute(){
   const runTeam=sub3-ai2; /* support team that staffs the shifts */
 
   /* Step 9: scenario from AI maturity × volumetric availability; Transformation POD % vs AIOps ratio, AIOps inside the POD */
-  const volFte=towers.filter(t=>t.vol===true&&!t.thinOn).reduce((x,t)=>x+t.fte,0);
-  const volShare=demand>0?volFte/demand:0;
-  const volAvail=towers.length>0&&volShare>=0.5;
-  const mod=S.aiMaturity==="moderate";
-  const sc=volAvail?(mod?4:3):(mod?2:1);
-  const SC=SCENARIOS[sc];
   /* the POD share starts from the scenario and moves with the application life stage and the client's appetite (blank answer = 100%); a typed share overrides both */
   const LF=B.life||{}, lf=S.life||{}, pc=v=>v==null||isNaN(+v)?1:Math.max(0,+v)/100;
   const stageMul=pc(({growth:LF.growth,steady:LF.steady,sunset:LF.sunset})[lf.stage]), appMul=pc(({low:LF.appLow,medium:LF.appMed,high:LF.appHigh})[lf.appetite]);
@@ -2877,18 +2926,14 @@ function compute(){
   /* AI engineers build only (proposed): they stay through the last year in which a use case starts building, then leave the year's team.
      The savings path runs on the rest of the team (nonAI); the AI part (their FTE plus the SDM share that follows them) is added back for the build years */
   const aiBO=S.aiBuildOnly===true&&ai2>0;
-  const aiPart=aiBO?ai2*(1+(1+rp5)/sdmRatio):0;
+  const aiMult=1+(1+rp5)/sdmRatio;
+  const aiPart=aiBO?ai2*aiMult:0;
   const nonAI=sub5-aiPart;
   const floor=S.protectFloor!==false?Math.min(s1,nonAI):0;
   const rp7=riskPctOf("s7");
   /* AIOps use-case portfolio: deflection on the L2/L3 effort of towers with AIOps in scope, combined per tier
      (1 − Π(1 − share)), capped by the tower ceiling. The team for year n is set from the deflection reached by the
      end of year n − 1; the freed FTE is split into reduce / redeploy / commit, and reduce + commit leave the team */
-  const PF=pfOf(), aiFrom=PF.from>0?Math.round(PF.from):((sc===2||sc===4)?1:2);
-  const tierFte={L2:0,L3:0};let ceilW=0,ceilAcc=0;
-  aiTowers.forEach(t=>{const k=bf2*(1+rp2);tierFte.L2+=(t.fte2-t.fte1)*k;tierFte.L3+=t.fte3*k;ceilW+=t.run;ceilAcc+=t.run*(CEILING[t.kind]||50)});
-  const ceiling=ceilW>0?ceilAcc/ceilW/100:0;
-  const pfItems=USECASES.map(u=>{const c=PF.uc[u.id];const startY=+c.start>0?Math.round(+c.start):aiFrom+(u.wave||0);return {u,c,startY,inScope:tierFte[u.tier]>0,on:!!c.on&&tierFte[u.tier]>0}});
   const levelAt=(it,monthEnd)=>{const el=monthEnd-(it.startY-1)*12, m=Math.max(0,+it.c.ramp||0);return el<=0?0:m<=0?1:Math.min(1,el/m)};
   const pfYears=[1,2,3,4,5].map(n=>{
     const end=(n-1)*12, sh={L2:[],L3:[]};
@@ -2907,7 +2952,9 @@ function compute(){
   const PR=prodOf();
   /* with the use-case method, baseline productivity (runbooks, automation, learning curve outside the use cases) compounds on top of the use-case savings; the scenario percentage already includes it */
   const aiEnd=Math.min(5,Math.max(1,...pfItems.filter(i=>i.on).map(i=>i.startY)));
-  const aiAt=n=>aiBO&&n>aiEnd?0:aiPart;
+  /* with build-only on and a build plan, the AI engineers follow the plan year by year; otherwise they are the Year 1 figure */
+  const aiAt=n=>aiBO&&n>aiEnd?0:(aiBO&&aiPlan?aiYr(n)*aiMult:aiPart);
+  const aiScale=aiPlan&&ai2>0?[1,2,3,4,5].map(n=>aiBO?aiYr(n)/ai2:1):null;
   const modelled=n=>{const py=pfYears[n-1];if(!pfMode)return floor+(nonAI-floor)*Math.pow(1-r7,n-1)+aiAt(n);const x=Math.max(floor,nonAI-py.reduce-py.commit);return floor+(x-floor)*Math.pow(1-PR.base/100,n-1)+aiAt(n)};
   const committed=n=>PR.on&&n>=PR.from?Math.max(floor,nonAI*Math.pow(1-PR.pct/100,n-PR.from+1))+aiAt(n):nonAI+aiAt(n);
   const years=[1,2,3,4,5].map(n=>{
@@ -3053,7 +3100,7 @@ function compute(){
     volShare,volAvail,sc,SC,transPct,transAuto,stageMul,appMul,pathMul,pod,autoRatio,ratio:aiRatioN,aiops,stage4raw,otherTrans,rp4,s4,risk4Add:s4-stage4raw,
     sub4,sdmRatio,sdmRaw,rp5,s5,risk5Add:s5-sdmRaw,sdmLoc,
     sub5,CX,contPct,contRaw,rp6,s6,risk6Add:s6-contRaw,pyr,shares,
-    savePct,cont2,floor,rp7,years,aiBO,aiEnd,aiPart,prod:PR,termRows,term,pf:{mode:PF.mode,active:pfMode,from:PF.from,items:pfItems,years:pfYears,tierFte,ceiling,aiFrom,capacity:ai2*BUILD_PW,realize:PF.realize},
+    savePct,cont2,floor,rp7,years,aiBO,aiEnd,aiPart,aiRatioFte,aiPlan,aiScale,aiYear:[1,2,3,4,5].map(n=>aiBO?(n>aiEnd?0:aiYr(n)):ai2),prod:PR,termRows,term,pf:{cat:PF.cat,mode:PF.mode,active:pfMode,from:PF.from,items:pfItems,years:pfYears,tierFte,ceiling,aiFrom,capacity:ai2*BUILD_PW,realize:PF.realize},
     total,people,roundAdd:people-total,roles,trans,fin,
     snaps,L2:sum(locs,"c2"),L3:sum(locs,"c3"),G:sum(locs,"g"),L2p:sum(locs,"p2"),L3p:sum(locs,"p3"),Gp:sum(locs,"pg")};
 }
@@ -3084,17 +3131,34 @@ const USECASES=[
   {id:"agk",n:"Agentic knowledge curation",effort:8,defl:3.0,tier:"L2",pre:["kr"],kind:"agentic",wave:1}
 ];
 const UC_ON=["kr","tc","at","ts","ia","ad","rb","agt","agr","agm","age"];
+/* The shared catalogue's tower-method fields (new estimates use these 29 entries; estimates saved earlier keep USECASES above).
+   tier: the level whose effort it removes; defl: % of that effort at full adoption; pre: prerequisites for the savings (catalogue ids); on: switched on in a new estimate.
+   Entries that map to a tower use case carry its value (knowledge retrieval's 3.0 is split between UC-03 and UC-23). The rest are proposed, from the nearest tower use case, lower where they overlap
+   or only help a person. 0 means no run-time saving (built inside another, manager time, or one-off delivery work). */
+const CAT_SAV={
+  "UC-01":{tier:"L2",defl:4.5,pre:[],on:true},"UC-02":{tier:"L2",defl:1.5,pre:[],on:true},"UC-03":{tier:"L2",defl:1.5,pre:[],on:true},"UC-04":{tier:"L2",defl:3.5,pre:["UC-03"],on:true},
+  "UC-05":{tier:"L3",defl:1.5,pre:[]},"UC-06":{tier:"L2",defl:0.5,pre:[]},"UC-07":{tier:"L2",defl:1.0,pre:[]},"UC-08":{tier:"L2",defl:0,pre:[]},
+  "UC-09":{tier:"L2",defl:2.0,pre:[]},"UC-10":{tier:"L3",defl:0.5,pre:[]},"UC-11":{tier:"L3",defl:0,pre:["UC-10"]},"UC-12":{tier:"L3",defl:0,pre:["UC-10"]},
+  "UC-13":{tier:"L2",defl:1.5,pre:[]},"UC-14":{tier:"L2",defl:1.0,pre:[]},"UC-15":{tier:"L2",defl:2.0,pre:[]},
+  "UC-16":{tier:"L3",defl:7.0,pre:["UC-03","UC-01"],kind:"agentic",wave:1,on:true},"UC-17":{tier:"L2",defl:8.0,pre:["UC-03"],kind:"agentic",wave:1,on:true},
+  "UC-18":{tier:"L2",defl:6.0,pre:["UC-01"],on:true},"UC-19":{tier:"L3",defl:4.0,pre:[]},"UC-20":{tier:"L2",defl:1.5,pre:[]},"UC-21":{tier:"L3",defl:1.0,pre:["UC-19"]},
+  "UC-22":{tier:"L2",defl:1.5,pre:[]},"UC-23":{tier:"L2",defl:1.5,pre:[],on:true},"UC-24":{tier:"L2",defl:3.0,pre:["UC-03"],kind:"agentic",wave:1},
+  "UC-25":{tier:"L2",defl:0,pre:[]},"UC-26":{tier:"L2",defl:0,pre:[]},"UC-27":{tier:"L2",defl:0,pre:[]},"UC-28":{tier:"L2",defl:0,pre:[]},"UC-29":{tier:"L2",defl:0,pre:[]}
+};
+/* days and dur are the catalogue midpoints (engineer-days, calendar days); effort is the same in person-weeks so the capacity panel still reads */
+const USECASES_CAT=CATALOGUE.map(c=>{const v=CAT_SAV[c.cat],days=(c.effortMin+c.effortMax)/2;return Object.assign({id:c.cat,n:c.n,effort:days/5,days,dur:(c.durMin+c.durMax)/2,defl:v.defl,tier:v.tier,pre:v.pre,fromCat:true},v.kind?{kind:v.kind,wave:v.wave}:{})});
+const ucList=pf=>pf&&pf.cat===true?USECASES_CAT:USECASES;
 /* agentic use cases come in waves after the assistive ones: a wave is the number of years after the "all use cases go live from" year (a year set on the use case itself overrides it) */
 const AUTO_LEVELS=[["assist","Assist","suggests, a person acts"],["approve","Act with approval","acts after a person approves"],["auto","Autonomous","acts alone within guardrails"]];
 const AUTO_MUL={assist:.5,approve:.8,auto:1}, AUTO_EFF={assist:.8,approve:1,auto:1.3};
 const ucMul=(u,c)=>u.kind==="agentic"?(AUTO_MUL[(c&&c.auto)||"approve"]??.8):1;
-const ucEff=(u,c)=>Math.round(u.effort*(u.kind==="agentic"?(AUTO_EFF[(c&&c.auto)||"approve"]??1):1));
+const ucEff=(u,c)=>u.fromCat?((c&&+c.effort>0?+c.effort:u.days)/5)*(u.kind==="agentic"?(AUTO_EFF[(c&&c.auto)||"approve"]??1):1):Math.round(u.effort*(u.kind==="agentic"?(AUTO_EFF[(c&&c.auto)||"approve"]??1):1));
 const CEILING={AMS:60,IMS:70,DMS:50,AI:50};   /* max share of a tower's effort automation can remove; AMS/IMS/DMS from damo-estimator, AI proposed */
 const BUILD_PW=44;                            /* build person-weeks a year per AI engineer, proposed */
-function pfDefaults(){const uc={};USECASES.forEach(u=>uc[u.id]=Object.assign({on:UC_ON.includes(u.id),defl:u.defl,start:0,ramp:6},u.kind==="agentic"?{auto:"approve"}:{}));return {mode:"portfolio",from:1,uc,realize:{reduce:50,redeploy:30,commit:20}}}
+function pfDefaults(cat){const uc={},L=ucList({cat});L.forEach(u=>uc[u.id]=Object.assign({on:u.fromCat?CAT_SAV[u.id].on===true:UC_ON.includes(u.id),defl:u.defl,start:0,ramp:6},u.fromCat?{effort:null,dur:null}:{},u.kind==="agentic"?{auto:"approve"}:{}));return {mode:"portfolio",from:1,cat:cat===true,uc,realize:{reduce:50,redeploy:30,commit:20}}}
 /* the productivity commitment: a year-on-year reduction the estimate commits to from a chosen year (proposed; the framework's YoY targets are 10 to 20%) */
 function prodOf(){const p=S.prod||{};return {on:!!p.on,pct:Math.max(0,Math.min(50,+p.pct||0)),from:Math.max(2,Math.min(5,Math.round(+p.from||2))),base:Math.max(0,Math.min(30,+p.base||0))}}
-function pfOf(){const d=pfDefaults(),p=S.aiopsPf||{};return {mode:p.mode||"flat",from:p.from!=null?+p.from:(p.mode?0:1),uc:Object.fromEntries(USECASES.map(u=>[u.id,Object.assign({},d.uc[u.id],(p.uc||{})[u.id]||{})])),realize:Object.assign({},d.realize,p.realize||{})}}
+function pfOf(){const p=S.aiopsPf||{},cat=p.cat===true,d=pfDefaults(cat);return {mode:p.mode||"flat",from:p.from!=null?+p.from:(p.mode?0:1),cat,uc:Object.fromEntries(ucList({cat}).map(u=>[u.id,Object.assign({},d.uc[u.id],(p.uc||{})[u.id]||{})])),realize:Object.assign({},d.realize,p.realize||{})}}
 
 /* ---------- who provides each support level, and SLA ---------- */
 const PARTIES={us:"Us",customer:"Client",vendor:"Other supplier",product:"Product team"};
@@ -3416,7 +3480,7 @@ function renderScenarios(){
 }
 
 /* ---------- self-tests: the engine against the framework's worked examples, plus invariants ---------- */
-function testState(mod){const st=defaults();st.prod={on:false,pct:12,from:2};st.backfill=false;st.util1=100;st.risks=Object.fromEntries(Object.keys(st.risks).map(k=>[k,st.risks[k].map(r=>({...r,on:false}))]));BU_FLAGS.forEach(f=>{st.bu[f]=false});mod(st);return st}   /* bottom-up qualifiers off, as in an estimate saved before they existed; a test turns on the one it checks */
+function testState(mod){const st=defaults();st.prod={on:false,pct:12,from:2};st.backfill=false;st.util1=100;st.risks=Object.fromEntries(Object.keys(st.risks).map(k=>[k,st.risks[k].map(r=>({...r,on:false}))]));BU_FLAGS.forEach(f=>{st.bu[f]=false});st.bu.buildBasis="days";if(st.aiopsPf)st.aiopsPf.cat=false;mod(st);return st}   /* bottom-up qualifiers off, as in an estimate saved before they existed; a test turns on the one it checks */
 function amsTower(inc,extra){return Object.assign(mkTower("AMS"),{vol:true,inc,sr:0,estate:"modern",skills:[mkSkill("be",100)]},extra||{})}
 function runSelfTests(){
   const out=[], near=(a,b,tol)=>Math.abs(a-b)<=(tol==null?0.01:tol), add=(name,exp,got,pass,src)=>out.push({name,exp,got,pass:!!pass,src});
@@ -3484,6 +3548,34 @@ function runSelfTests(){
     const got=["AMS","IMS","DMS","AI"].map(per).join(" | "), want=["sse","isu","dop","aio"].join(" | ");
     add("Each tower has one default role: AMS System Support Engineer, IMS Infra Support Engineer, DMS Data Ops Engineer, agentic AIOps Engineer",want,got,got===want,"agreed")});
   withState(testState(st=>{st.towers=[amsTower(300,{skills:[mkSkill("sse",50),mkSkill("mob",40),mkSkill("qa",10)]})]}),R=>{const sf=shapeOf(R.roles,R), has=i=>sf.rows.some(r=>r.id===i);add("Skill sets no longer exist: an old Mobile dev or QA skill set creates no role, only typed special roles do","AMS staffed as System Support Engineer only",sf.rows.map(r=>r.id).join(", "),!has("mob")&&!has("qa")&&!has("dev")&&has("sse"),"agreed")});
+  {const SM=a=>a.reduce((x,v)=>x+v,0);
+   const fr=defaults(), catOn=USECASES_CAT.filter(u=>CAT_SAV[u.id].on);
+   add("A new estimate uses the 29-entry catalogue for the AIOps use cases; one saved earlier keeps its 20","fresh: cat on, 29 entries; saved without the flag: legacy list of 20",`${fr.aiopsPf.cat}, ${ucList(fr.aiopsPf).length}; saved ${ucList({mode:"portfolio",from:1}).length}`,fr.aiopsPf.cat===true&&ucList(fr.aiopsPf).length===29&&ucList(fr.aiopsPf).every((u,i)=>u.id===CATALOGUE[i].cat)&&ucList({mode:"portfolio",from:1}).length===20&&USECASES_CAT.length===CATALOGUE.length,"agreed");
+   const mapped=CATALOGUE.filter(c=>c.tower), byT={};mapped.forEach(c=>{byT[c.tower]=(byT[c.tower]||0)+CAT_SAV[c.cat].defl});
+   add("Catalogue entries that map to a tower use case carry its deflection (knowledge retrieval is split)","at 4.5, ts 1.5, kr 3.0 (two entries), rb 3.5, ia 6.0, agr 7.0, agt 8.0, agk 3.0; the mapped sum equals the old values",Object.entries(byT).map(([k,v])=>k+" "+fmt(v,1)).join(", "),Object.entries(byT).every(([k,v])=>near(v,USECASES.find(u=>u.id===k).defl,1e-9))&&mapped.length===9,"agreed");
+   add("The default-on catalogue entries carry 33.5 raw deflection points, and every prerequisite is a catalogue entry","8 entries on; sum 33.5; no tier other than L2 or L3; prerequisites exist",`${catOn.length} on, ${fmt(SM(catOn.map(u=>u.defl)),1)} points`,catOn.length===8&&near(SM(catOn.map(u=>u.defl)),33.5,1e-9)&&USECASES_CAT.every(u=>["L2","L3"].includes(u.tier)&&u.pre.every(x=>USECASES_CAT.some(v=>v.id===x))),"proposed");
+   const onC=pfDefaults(true);
+   add("Catalogue defaults switch on only the carried-over entries, with the flag set","cat true; UC-01, 02, 03, 04, 16, 17, 18, 23 on; UC-17 agentic with approval",Object.keys(onC.uc).filter(k=>onC.uc[k].on).join(","),onC.cat===true&&Object.keys(onC.uc).filter(k=>onC.uc[k].on).join()==="UC-01,UC-02,UC-03,UC-04,UC-16,UC-17,UC-18,UC-23"&&onC.uc["UC-17"].auto==="approve"&&pfDefaults().cat===false,"agreed");
+   const rt=withState(testState(st=>{st.aiopsPf=pfDefaults(true)}),()=>pfOf());
+   const cm=withState(testState(st=>{st.towers=[amsTower(300,{aiops:true})];st.aiopsPf=pfDefaults(true);st.aiopsPf.from=1}),R=>({n:R.pf.items.length,on:R.pf.items.filter(i=>i.on).length,y2:R.pf.years[1].dL2,build:R.pf.years.map(v=>v.build)}));
+   const lg=withState(testState(st=>{st.towers=[amsTower(300,{aiops:true})];st.aiopsPf=pfDefaults();st.aiopsPf.from=1}),R=>({n:R.pf.items.length,on:R.pf.items.filter(i=>i.on).length}));
+   add("The tower method lists 29 use cases on a catalogue estimate and 20 on an older one, and carries the flag through","catalogue: 29 listed, 8 on, savings from Year 2; older: 20 listed, 11 on; the flag survives a round trip",`catalogue ${cm.n}/${cm.on}, older ${lg.n}/${lg.on}; round trip ${rt.cat}`,cm.n===29&&cm.on===8&&cm.y2>0&&lg.n===20&&lg.on===11&&rt.cat===true,"agreed");
+   {const cx=(fte,mod)=>withState(testState(st=>{st.towers=[amsTower(fte,{aiops:true})];st.aiopsPf=pfDefaults(true);st.aiopsPf.from=1;if(mod)mod(st)}),R=>({ai2:R.ai2,ratio:R.aiRatioFte,b1:R.aiPlan?R.aiPlan[0].fte:null,ay:R.aiYear,end:R.aiEnd,bo:R.aiBO,tAi:R.towers.reduce((x,t)=>x+t.ai,0),sy:shapeYears(R),plan:R.aiPlan,tot:R.total}));
+    const big=cx(300), small=cx(20);
+    add("A catalogue estimate sizes the AI engineers as the larger of the ratio and the build plan","a large AIOps scope: the ratio sets Year 1; a small one: the build plan (0.93) sets it",`large ${fmt(big.ai2,2)} (ratio ${fmt(big.ratio,2)}, build ${fmt(big.b1,2)}); small ${fmt(small.ai2,2)} (ratio ${fmt(small.ratio,2)}, build ${fmt(small.b1,2)})`,near(big.ai2,Math.max(big.ratio,big.b1),1e-9)&&big.ratio>big.b1&&near(small.ai2,Math.max(small.ratio,small.b1),1e-9)&&small.b1>small.ratio&&small.b1>0.5,"agreed");
+    add("The AI engineers of the towers add up to the year 1 figure, whichever rule sets it","sum over towers = Year 1 AI engineers, for the ratio case and the build case",`${fmt(big.tAi,3)} = ${fmt(big.ai2,3)}; ${fmt(small.tAi,3)} = ${fmt(small.ai2,3)}`,near(big.tAi,big.ai2,1e-9)&&near(small.tAi,small.ai2,1e-9),"invariant");
+    const lgc=withState(testState(st=>{st.towers=[amsTower(20,{aiops:true})];st.aiopsPf=pfDefaults();st.aiopsPf.from=1}),R=>({ai2:R.ai2,ratio:R.aiRatioFte,plan:R.aiPlan,ay:R.aiYear}));
+    add("An estimate saved with the earlier list sizes the AI engineers from the ratio alone","no build plan; Year 1 equals the ratio even for a small scope",`${fmt(lgc.ai2,3)} = ${fmt(lgc.ratio,3)}; plan ${lgc.plan===null?"none":"present"}`,lgc.plan===null&&lgc.ai2===lgc.ratio,"agreed");
+    const ay=cx(20,st=>{st.aiBuildOnly=true});
+    add("With build-only on, the AI engineers follow the build plan each year and are gone after the last build year","Year 1 is the build plan, a year with no build is at the ratio, then 0 after the last start year; the role rows add up in every year",`${ay.ay.map(v=>fmt(v,2)).join(" / ")}; end Year ${ay.end}`,ay.bo&&ay.ay[0]===ay.ai2&&ay.ay.every((v,i)=>i+1>ay.end?v===0:v>=ay.ratio-1e-9)&&ay.sy.years.every(y=>Math.abs(Object.values(y.by).reduce((x,v)=>x+v,0)-y.total)<1e-9),"proposed");
+    const off=cx(20,st=>{st.aiBuildOnly=false});
+    add("With build-only off, a catalogue estimate keeps the AI engineers at the Year 1 figure for the whole term","every year equals Year 1",off.ay.map(v=>fmt(v,2)).join(" / "),!off.bo&&off.ay.every(v=>v===off.ai2),"proposed");
+    const f0=cx(20,st=>{st.bu.foundDays=0}), f1=cx(20,st=>{st.bu.foundDays=40});
+    add("Editing the foundation changes the Year 1 build plan","0 foundation days: the biggest use case sets Year 1; 40 days over 30 calendar days: the foundation sets it (1.87)",`${fmt(f0.b1,2)} vs ${fmt(f1.b1,2)}`,f0.b1<f1.b1&&near(f1.b1,40/(30*5/7),1e-9),"proposed");
+    const fr2=withState(testState(st=>{st.towers=[amsTower(300,{aiops:true})];st.aiopsPf=pfDefaults(true);st.aiopsPf.mode="flat"}),R=>({p:R.aiPlan,ai2:R.ai2,r:R.aiRatioFte}));
+    add("With the scenario percentage instead of the use cases there is no build plan","ratio only",`${fr2.p===null?"none":"plan"}, ${fmt(fr2.ai2,2)}`,fr2.p===null&&fr2.ai2===fr2.r,"agreed")}
+   const edE=withState(testState(st=>{st.towers=[amsTower(300,{aiops:true})];st.aiopsPf=pfDefaults(true);st.aiopsPf.from=1;st.aiopsPf.uc["UC-01"].effort=30}),R=>R.pf.years[0].build), dfE=cm.build[0];
+   add("An edited build effort on a catalogue use case changes the build panel","UC-01 at 30 days instead of 3: 6 person-weeks instead of 0.6 in Year 1 (the other Year 1 entries are unchanged)",`${fmt(dfE,2)} -> ${fmt(edE,2)} person-weeks`,near(edE-dfE,30/5-3/5,1e-9),"proposed")}
   {const fresh=defaults();
    add("A new estimate uses the AIOps use cases from Year 1 by default","method use cases, all use cases live from Year 1",`${fresh.aiopsPf.mode}, from Year ${fresh.aiopsPf.from}`,fresh.aiopsPf.mode==="portfolio"&&fresh.aiopsPf.from===1,"agreed");
    withState(testState(st=>{st.towers=[amsTower(300,{aiops:true})]}),R=>add("With AIOps in scope the use cases drive Year 2+ and nothing is saved in Year 1","active; Year 1 deflection 0; Year 2 above 0",`${R.pf.active}, ${R.pf.years[0].dL2}, ${fmt(R.pf.years[1].dL2*100,1)}%`,R.pf.active&&R.pf.aiFrom===1&&R.pf.years[0].dL2===0&&R.pf.years[1].dL2>0&&Object.keys(R.pf.years[1].uc).length>0,"agreed"));
@@ -3701,6 +3793,23 @@ function runSelfTests(){
     add("Bottom-up: layers plus floors and rounding add up to the team in both AI build modes","separate and inside: the layer FTE and the floors and rounding line equal the total every year",bothModes.map(r=>r.b.aiBuild+" "+r.years.map(y=>fmt(y.total,2)).join("/")).join("; "),layersOk&&bothModes[0].years[0].sepBuild>0&&bothModes[1].years.every(y=>y.sepBuild===0),"invariant");
     const sepR=bothModes[0], insR=bothModes[1];
     add("Bottom-up: AI build effort lands in each use case's start year, with a shared foundation in Year 1","UC-01 (3 days, Year 1) + 20 foundation days = 23 days in Year 1; UC-05 (10 days) in Year 2; ÷ 210 days per FTE",`${sepR.years.map(y=>fmt(y.buildDays,0)).join(", ")} days; ${fmt(sepR.years[0].buildFte,4)} FTE in Year 1`,near(sepR.years[0].buildDays,23)&&near(sepR.years[1].buildDays,10)&&near(sepR.years[2].buildDays,0)&&near(sepR.years[0].buildFte,23/210,1e-9),"proposed");
+    {const P=(items,o)=>aiBuildPlan(items,Object.assign({N:3,dpf:210,foundOn:false,foundDays:0,foundDur:30},o||{}));
+     const u1=P([{id:"A",start:1,effort:3,dur:12.5}])[0];
+     add("AI build plan: one build needs its effort over its working days","3 engineer-days over 12.5 calendar days (8.93 working days) = 0.336 of a person; the year's work is 3 / 210 = 0.014",`intensity ${fmt(u1.intensity,3)}, work ${fmt(u1.work,3)}, team ${fmt(u1.fte,3)}, set by ${u1.setBy}`,near(u1.intensity,3/(12.5*5/7),1e-9)&&near(u1.work,3/210,1e-9)&&near(u1.fte,u1.intensity,1e-9)&&u1.setBy==="A","proposed");
+     const f1=P([{id:"A",start:1,effort:3,dur:12.5}],{foundOn:true,foundDays:20,foundDur:30})[0];
+     add("AI build plan: the foundation is a build in Year 1","20 days over 30 calendar days (21.4 working days) = 0.933; it beats UC-01 at 0.336; Year 1 work is 23 days",`team ${fmt(f1.fte,3)}, set by ${f1.setBy}, ${fmt(f1.days,0)} days`,near(f1.fte,20/(30*5/7),1e-9)&&f1.setBy==="foundation"&&near(f1.days,23,1e-9),"proposed");
+     const many=P(Array.from({length:10},(_,k)=>({id:"U"+k,start:2,effort:20,dur:100})))[1];
+     add("AI build plan: many small builds are set by the year's work","ten builds of 20 days over 100 days: each is 0.28 of a person, the year needs 200 / 210 = 0.95",`intensity ${fmt(many.intensity,3)}, work ${fmt(many.work,3)}, set by ${many.setBy}`,near(many.intensity,20/(100*5/7),1e-9)&&near(many.work,200/210,1e-9)&&many.setBy==="work"&&near(many.fte,many.work,1e-9),"invariant");
+     const big=P([{id:"UC-10",start:1,effort:17.5,dur:17.5}])[0];
+     add("AI build plan: a short, heavy build needs more than one person","17.5 days over 17.5 calendar days (12.5 working days) = 1.4 people",`team ${fmt(big.fte,2)}`,near(big.fte,1.4,1e-9),"proposed");
+     const none=P([{id:"A",start:2,effort:5,dur:10}]);
+     add("AI build plan: a year with no builds needs no team, and a longer duration needs fewer people","Year 1 empty = 0; the same effort over twice the duration halves the intensity",`${fmt(none[0].fte,2)} in Year 1; ${fmt(P([{id:"A",start:1,effort:5,dur:10}])[0].fte/P([{id:"A",start:1,effort:5,dur:20}])[0].fte,2)}x`,none[0].fte===0&&none[0].setBy===""&&near(P([{id:"A",start:1,effort:5,dur:10}])[0].fte/P([{id:"A",start:1,effort:5,dur:20}])[0].fte,2,1e-9),"invariant");
+     const pl=run(b=>{b.uc={"UC-01":{on:true,start:1,effort:null,dur:null}}},{buildBasis:"plan"}), dy=run(b=>{b.uc={"UC-01":{on:true,start:1,effort:null,dur:null}}},{buildBasis:"days"});
+     add("Bottom-up: effort and duration set the build team, and the older basis keeps effort over days","UC-01 and the foundation: plan 0.933 FTE, days 23 / 210 = 0.110",`plan ${fmt(pl.years[0].buildFte,3)}, days ${fmt(dy.years[0].buildFte,3)}; days used ${fmt(pl.years[0].buildDays,0)} in both`,near(pl.years[0].buildFte,20/(30*5/7),1e-9)&&near(dy.years[0].buildFte,23/210,1e-9)&&near(pl.years[0].buildDays,23)&&near(dy.years[0].buildDays,23),"proposed");
+     const dl=run(b=>{b.uc={"UC-01":{on:true,start:1,effort:30,dur:5}}},{buildBasis:"plan"}).years[0];
+     add("Bottom-up: an edited effort and duration are used","30 days over 5 calendar days (3.57 working days) = 8.4 people",`${fmt(dl.buildFte,2)} FTE`,near(dl.buildFte,30/(5*5/7),1e-9),"proposed");
+     const o1=cleanBU({uc:{"UC-01":{on:true,start:1}}}), n1=cleanBU({}), x1=cleanBU({buildBasis:"plan",uc:{"UC-01":{on:true,dur:0}}});
+     add("Bottom-up: an estimate saved with use cases but no build basis keeps effort over days; a new one uses the plan","old with a use case on: days; nothing on or fresh: plan; an explicit choice stays; a zero duration is repaired",`old ${o1.buildBasis}, empty ${n1.buildBasis}, fresh ${buDefaults().buildBasis}, explicit ${x1.buildBasis}, dur ${x1.uc["UC-01"].dur}`,o1.buildBasis==="days"&&n1.buildBasis==="plan"&&buDefaults().buildBasis==="plan"&&x1.buildBasis==="plan"&&x1.uc["UC-01"].dur===1,"migration")}
     const mv=bothModes.every(r=>r.years.slice(1).every((y,i)=>near(y.move.reduce((s,m)=>s+m[2],0),y.total-r.years[i].total,1e-9)));
     add("Bottom-up: the reasons for each year's change add up to the change","growth, automation, scope, hypercare, AI build and rounding sum to the move in the team, every year, in both modes",mv?"sum matches":"sum differs",mv,"invariant");
     const AR=act({id:"R",qty:10,freq:1,hpu:1,layer:"aiRun",role1:"AI engineer"}), r8=run(b=>{b.activities=[A,AR];b.uc=on1});
@@ -4375,6 +4484,8 @@ function renderBU20(r){
       ${buF("Round FTE up to a step of",buS("step",null,b.step,[[0.1,"0.1"],[0.25,"0.25"],[0.5,"0.5"],[1,"1"]],"Rounding step"),"Applied to each role, every year")}
       ${buF("AI build effort",buS("aiBuild",null,b.aiBuild,[["separate","Separate build team"],["inside","Carried inside the run roles"]],"AI build effort"),"Separate shows build FTE as its own line")}
       ${buF("AI foundation build, engineer-days",buN("foundDays",null,b.foundDays,{max:500,label:"AI foundation build days"}),"Built once in Year 1 when any use case is on. Proposed")}
+      ${buF("AI foundation duration, calendar days",buN("foundDur",null,b.foundDur,{min:1,max:365,label:"AI foundation duration in calendar days"}),"How long the foundation takes. Proposed")}
+      ${buF("How the build team is sized",buS("buildBasis",null,b.buildBasis,[["plan","Effort and duration"],["days","Effort only (older method)"]],"How the build team is sized"),"Effort and duration: the larger of the biggest single build and the year's work. Effort only: effort over a year's days")}
     </div></div>
     <div class="panel"><header><h3>Volume drivers</h3><span class="sub">${b.drivers.length} ${b.drivers.length===1?"driver":"drivers"}</span></header>
       <div class="hint" style="margin-bottom:8px">A driver is something the activities scale with, such as sources, pipelines or alerts. An activity can take its quantity from a driver and grow with it.</div>
@@ -4430,11 +4541,13 @@ function renderBU21(r){
 }
 function renderBU22(r){
   const b=S.bu, yo=buYearOpts(r.N), nm=id=>(CATALOGUE.find(c=>c.cat===id)||{}).n||id, rng=(a,z)=>a===z?String(a):`${a}–${z}`;
-  const tow=c=>c.tower?((USECASES.find(u=>u.id===c.tower)||{}).n||""):"";
   $("bu22").innerHTML=`<div class="panel"><header><h3>Use case catalogue</h3><span class="sub" data-bout="ucsub"></span></header>
-    <div class="hint" style="margin-bottom:8px">Switch on the use cases this deal will build. Each one releases hours from the activities that tick it (step 3), from its start year, and costs its build effort in that year. Effort and duration are from the use case catalogue, not the framework; edit the effort to override it.</div>
-    <div class="loc-table"><table><thead><tr><th>On</th><th>ID</th><th>Use case</th><th>Needs</th><th class="r">Build days (range)</th><th class="r">Build days used</th><th class="r">Starts in</th><th class="r">Activities</th><th class="r">Released, h a month, Year 1</th><th class="r">Released, h a month, Year ${r.N}</th></tr></thead><tbody>${CATALOGUE.map(c=>{const u=r.ucs[c.cat], n=b.activities.filter(a=>a.ucs.includes(c.cat)).length, inOn=c.inside.filter(p=>r.ucs[p].on), so=u.start>r.N?yo.concat([[u.start,`Year ${u.start} (after the term)`]]):yo;
-      return `<tr><td><input type="checkbox" data-bu="uc.on" data-bid="${c.cat}" ${u.on?"checked":""} aria-label="Switch on ${c.cat}"></td><td style="white-space:nowrap">${c.cat}</td><td>${esc(c.n)}${c.tower?`<small style="display:block;color:var(--faint)">Tower method: ${esc(tow(c))}</small>`:""}</td><td>${c.requires.length?esc(c.requires.map(nm).join(", ")):c.inside.length?"Built inside "+c.inside.join(", "):"–"}</td><td class="r">${rng(c.effortMin,c.effortMax)}</td><td class="r">${buN("uc.effort",c.cat,u.custom?u.effort:"",{ph:fmt(u.effort,1),label:"Build days for "+c.cat,cls:"w-s"})}${inOn.length?`<small style="display:block;color:var(--faint)">Built inside ${inOn.join(", ")}: no separate days</small>`:""}</td><td class="r">${buS("uc.start",c.cat,u.start,so,"Start year for "+c.cat)}</td><td class="r">${n}</td><td class="r" data-bout="u1:${c.cat}"></td><td class="r" data-bout="uN:${c.cat}"></td></tr>`}).join("")}</tbody></table></div></div>`;
+    <div class="hint" style="margin-bottom:8px">Switch on the use cases this deal will build. Each one releases hours from the activities that tick it (step 3), from its start year, and costs its build effort in that year. Effort and duration are from the use case catalogue, not the framework; edit either to override it. Build days and duration together size the AI build team (see the table below).</div>
+    <div class="loc-table"><table><thead><tr><th>On</th><th>ID</th><th>Use case</th><th>Needs</th><th class="r">Build days (range)</th><th class="r">Build days used</th><th class="r">Duration, calendar days (range)</th><th class="r">Duration used</th><th class="r">Starts in</th><th class="r">Activities</th><th class="r">Released, h a month, Year 1</th><th class="r">Released, h a month, Year ${r.N}</th></tr></thead><tbody>${CATALOGUE.map(c=>{const u=r.ucs[c.cat], n=b.activities.filter(a=>a.ucs.includes(c.cat)).length, inOn=c.inside.filter(p=>r.ucs[p].on), so=u.start>r.N?yo.concat([[u.start,`Year ${u.start} (after the term)`]]):yo;
+      return `<tr><td><input type="checkbox" data-bu="uc.on" data-bid="${c.cat}" ${u.on?"checked":""} aria-label="Switch on ${c.cat}"></td><td style="white-space:nowrap">${c.cat}</td><td>${esc(c.n)}${CAT_SAV[c.cat].defl>0?`<small style="display:block;color:var(--faint)">Tower method: ${CAT_SAV[c.cat].tier} deflection ${CAT_SAV[c.cat].defl}%</small>`:""}</td><td>${c.requires.length?esc(c.requires.map(nm).join(", ")):c.inside.length?"Built inside "+c.inside.join(", "):"–"}</td><td class="r">${rng(c.effortMin,c.effortMax)}</td><td class="r">${buN("uc.effort",c.cat,u.custom?u.effort:"",{ph:fmt(u.effort,1),label:"Build days for "+c.cat,cls:"w-s"})}${inOn.length?`<small style="display:block;color:var(--faint)">Built inside ${inOn.join(", ")}: no separate days</small>`:""}</td><td class="r">${rng(c.durMin,c.durMax)}</td><td class="r">${buN("uc.dur",c.cat,u.durCustom?u.dur:"",{ph:fmt(u.dur,1),label:"Duration in calendar days for "+c.cat,cls:"w-s",min:1,max:365})}</td><td class="r">${buS("uc.start",c.cat,u.start,so,"Start year for "+c.cat)}</td><td class="r">${n}</td><td class="r" data-bout="u1:${c.cat}"></td><td class="r" data-bout="uN:${c.cat}"></td></tr>`}).join("")}</tbody></table></div></div>
+    <div class="panel"><header><h3>AI build team by year</h3><span class="sub" data-bout="bpsub"></span></header>
+      <div class="hint" style="margin-bottom:8px">Builds that start in a year are queued one after another. The team is the larger of the biggest single build (its effort over its working days, calendar days × 5/7) and the year's effort over a year's productive days. The foundation counts in Year 1. Builds do not carry across year-end. All proposed.</div>
+      <div class="loc-table" data-bout="bplan"></div></div>`;
 }
 /* Existing-team check, as the tower method's final fact check: today's team against our Year 1 team, within a tolerance. The existing team (S.ex, S.exTol) is shared with the tower method.
    Support is L2, L3 and SRE / automation against our delivery team plus contingency; managers and other roles against our SDM and other-tier roles. The AI build team is left out of the total. */
@@ -4581,6 +4694,16 @@ function renderBU24(r){
     <div class="panel"><header><h3>Traceability by RFP reference</h3><span class="sub">Year 1</span></header>
       ${r.acts.length?`<div class="loc-table"><table><thead><tr><th>RFP ref</th><th>Activity</th><th>Tower</th><th class="r">Baseline, h a month</th><th class="r">After automation, h a month</th><th class="r">FTE</th><th>Roles</th><th>Use cases</th></tr></thead><tbody>${r.acts.map(x=>{const y=a[0].act[x.id];return `<tr><td>${esc(x.ref||"–")}</td><td>${esc(x.name||"(unnamed)")}</td><td>${x.tower}</td><td class="r">${fmt(y.base,1)}</td><td class="r">${fmt(y.hours+y.hyper,1)}</td><td class="r">${fmt((y.hours+y.hyper)/r.hpf,2)}</td><td>${esc([x.role1,x.role2].filter(Boolean).join(", ")||"–")}</td><td>${esc(x.ucs.join(", ")||"–")}</td></tr>`}).join("")}</tbody></table></div>`:`<div class="empty">No activities yet.</div>`}</div>`;
 }
+function buPlanHtml(r){
+  const nm=id=>id==="foundation"?"the foundation":id==="work"?"the year's total work":id, plan=r.b.buildBasis==="plan";
+  return `<table><thead><tr><th></th>${r.years.map(y=>`<th class="r">Year ${y.n}</th>`).join("")}</tr></thead><tbody>
+    <tr><td>Builds starting</td>${r.years.map(y=>`<td class="r">${y.plan.count}</td>`).join("")}</tr>
+    <tr><td>Engineer-days</td>${r.years.map(y=>`<td class="r">${fmt(y.plan.days,1)}</td>`).join("")}</tr>
+    <tr><td>Biggest single build, people</td>${r.years.map(y=>`<td class="r">${fmt(y.plan.intensity,2)}</td>`).join("")}</tr>
+    <tr><td>Year's work, people</td>${r.years.map(y=>`<td class="r">${fmt(y.plan.work,2)}</td>`).join("")}</tr>
+    <tr class="tot"><td><b>AI build team, FTE</b>${plan?"":" (effort only)"}</td>${r.years.map(y=>`<td class="r"><b>${fmt(y.buildFte,2)}</b></td>`).join("")}</tr>
+    <tr><td>Set by</td>${r.years.map(y=>`<td class="r">${y.plan.setBy?esc(nm(y.plan.setBy)):"–"}${y.plan.over?" (a build is longer than the year)":""}</td>`).join("")}</tr></tbody></table>`;
+}
 /* the live figures beside inputs: Year 1 hours for each activity, and hours released by each use case */
 function buOuts(r){
   const hpf=r.hpf, last=r.years[r.years.length-1];
@@ -4592,6 +4715,8 @@ function buOuts(r){
     else if(k==="adds")el.innerHTML=buAddsHtml(r);
     else if(k==="sdmsub")el.textContent=!r.b.sdmOn?"Off":r.sdmByRatio?`1 SDM per ${r.sdmRatio} delivery FTE`:"From the activities";
     else if(k==="ucsub")el.textContent=`${r.ucOn.length} of ${CATALOGUE.length} switched on · ${fmt(r.years.reduce((s2,y)=>s2+y.buildDays,0),0)} build days`;
+    else if(k==="bpsub")el.textContent=r.b.buildBasis==="plan"?"Effort and duration":"Effort only (older method)";
+    else if(k==="bplan")el.innerHTML=buPlanHtml(r);
     else if(k==="u1")el.textContent=fmt(r.years[0].ucRel[id]||0,1);
     else if(k==="uN")el.textContent=fmt(last.ucRel[id]||0,1);
   });
@@ -4615,12 +4740,12 @@ function buAfter(){renderNav();updateMeta();save()}
 function buSet(t){
   const f=t.dataset.bu, id=t.dataset.bid, b=S.bu, v=t.value, num=v===""||isNaN(+v)?null:+v, or=(d)=>num==null?d:num;
   const act=()=>b.activities.find(a=>a.id===id), drv=()=>b.drivers.find(d=>d.id===id), flr=()=>b.floors.find(x=>x.id===id);
-  const ucs=()=>{b.uc[id]=Object.assign({on:false,start:1,effort:null},b.uc[id]||{});return b.uc[id]};
+  const ucs=()=>{b.uc[id]=Object.assign({on:false,start:1,effort:null,dur:null},b.uc[id]||{});return b.uc[id]};
   if(f==="term.core")b.term.core=num;
   else if(f==="term.option")b.term.option=or(0);
   else if(f==="scenario")b.scenario=v==="lean"?"lean":"base";
   else if(f==="aiBuild")b.aiBuild=v==="inside"?"inside":"separate";
-  else if(["hpf","effPct","hyperPct","footPct","foundDays"].includes(f))b[f]=or(buDefaults()[f]);
+  else if(["hpf","effPct","hyperPct","footPct","foundDays","foundDur"].includes(f))b[f]=or(buDefaults()[f]);
   else if(f==="step")b.step=+v;
   else if(f==="real"){const i=+t.dataset.bi;if(b.real[id])b.real[id][i]=or(0)}
   else if(f==="drv.name"){if(drv())drv().name=v}
@@ -4631,6 +4756,8 @@ function buSet(t){
   else if(f==="uc.on")ucs().on=t.checked;
   else if(f==="uc.start")ucs().start=+v;
   else if(f==="uc.effort")ucs().effort=num;
+  else if(f==="uc.dur")ucs().dur=num==null?null:Math.max(1,Math.min(365,num));
+  else if(f==="buildBasis")b.buildBasis=v==="days"?"days":"plan";
   else if(f==="conf"){S.conf=S.conf||{};if(v)S.conf[id]=+v;else delete S.conf[id]}
   else if(f==="ex"){if(id)S.ex=Object.assign({},S.ex,{[id]:num==null?0:Math.max(0,Math.min(1000,num))})}
   else if(f==="exTol"){if(num!=null)S.exTol=Math.max(0,Math.min(50,num))}
@@ -5301,7 +5428,7 @@ function shapeOf(list,X){
    With "build only" on they leave after the last build year and the other roles scale to the year's whole team. */
 function shapeYears(X){
   const b=shapeOf(X.roles,X), y1=X.years[0].fte, den=y1-b.fixed;
-  const years=X.years.map(y=>{const fx=X.aiBO&&y.n>X.aiEnd?0:b.fixed, f=den>0?(y.fte-fx)/den:1;return {n:y.n,total:y.fte,by:Object.fromEntries(b.rows.map(r=>[r.id,r.id==="aio"?(r.fte-b.fixed)*f+fx:r.fte*f]))}});
+  const years=X.years.map(y=>{const fx=X.aiBO&&y.n>X.aiEnd?0:b.fixed*(X.aiScale?X.aiScale[y.n-1]:1), f=den>0?(y.fte-fx)/den:1;return {n:y.n,total:y.fte,by:Object.fromEntries(b.rows.map(r=>[r.id,r.id==="aio"?(r.fte-b.fixed)*f+fx:r.fte*f]))}});
   return {base:b,years};
 }
 /* The run team: the same engine with no transformation POD and no AI engineers. Stage 2 qualifies this team; Stage 3 adds the transformation capacity on top. */
@@ -5468,7 +5595,7 @@ function updateS2(){
   h+=wstep("5","Tower FTE",fmt(R.demand,2),`(A + B${Ch>0?" + C":""}) ÷ ${B.hrsMonth} hours a month`);
   h+=wstep("6","Leave &amp; holiday backfill",`<span class="delta add">${sgn(R.leave2,2)}</span>`,S.backfill?`Tower FTE ÷ availability of the locations it sits in (spread like the Step 1 roster): ×${fmt(R.bf2,3)}`:"Off, as in Step 1");
   h+=wstep("7","Risk modifiers",`<span class="delta risk">${sgn(R.risk2Add,2)}</span>`,`${fmt(R.added*R.bf2,2)} × ${fmt(R.rp2*100,1)}% from ${nR} active risk${nR===1?"":"s"}`);
-  h+=wstep("8","AI engineers (AIOps)",`<span class="muted">Stage 3</span>`,R.aiTowers.length?`${listNames(R.aiTowers)}: ${fmt(R.aiBase,2)} support FTE ÷ ${R.ratio} = ${fmt(R.ai2,2)} FTE. Counted as transformation capacity in Stage 3, not in the run team`:`No tower has AIOps in scope`);
+  h+=wstep("8","AI engineers (AIOps)",`<span class="muted">Stage 3</span>`,R.aiTowers.length?`${listNames(R.aiTowers)}: ${fmt(R.aiBase,2)} support FTE ÷ ${R.ratio} = ${fmt(R.aiRatioFte,2)} FTE${R.aiPlan?`; the larger of that and the build plan is ${fmt(R.ai2,2)} FTE`:""}. Counted as transformation capacity in Stage 3, not in the run team`:`No tower has AIOps in scope`);
   h+=wstep("=","Tower team",`${fmt(R.run.s2,2)} <small style="font-size:13px;color:var(--muted)">FTE</small>`,`Built from the work, separately from the ${fmt(R.s1,2)} FTE base team · L2 ${fmt(R.add2,2)} · L3 ${fmt(R.add3,2)} before risk. The two are compared at Step 4.`,"total");
   $("steps2").innerHTML=h;
   $("towerCalc").innerHTML=R.towers.length?R.towers.map(t=>`<tr><td class="loc-name">${esc(t.name)}<small>${t.kind}${t.estate==="legacy"?(t.kind==="AI"?" · self-hosted":" · legacy"):""}</small></td><td>${esc(t.src)}</td><td class="r num">${fmt(t.tickets,0)}</td><td class="r num">${fmt(t.l1t,1)}</td><td class="r num">${fmt(t.l2t,1)}</td><td class="r num">${fmt(t.l3t,1)}</td><td class="r num">${fmt(t.A,0)}</td><td class="r num">${fmt(t.Bh,0)}</td><td class="r num">${fmt(t.C,0)}</td><td class="r num"><b>${fmt(t.fte,2)}</b></td></tr>`).join("")
@@ -5568,7 +5695,7 @@ function updateS4(){
   $("transPct").placeholder=`${SC.pct} (scenario default)`;
   $("transHint").textContent=`Scenario ${R.sc} guidance: ${SC.range}. Leave blank to use ${fmt(R.transAuto,1)}%${R.stageMul!==1||R.appMul!==1?` (${SC.pct}% × life stage ${fmt(R.stageMul*100,0)}% × appetite ${fmt(R.appMul*100,0)}%)`:""}.`;
   $("lifeDerived").innerHTML=(S.life&&(S.life.stage||S.life.appetite||S.life.pathway))?`POD share <b>${fmt(R.transAuto,1)}%</b> = scenario ${SC.pct}% × life stage ${fmt(R.stageMul*100,0)}% × appetite ${fmt(R.appMul*100,0)}%${S.transPct!=null?` (overridden by the ${S.transPct}% typed above)`:""}. Savings credited from Year 2: <b>${fmt(R.pathMul*100,0)}%</b> of the target.`:"None answered: the scenario share and the full savings target are used. Change the percentages in Benchmarks and assumptions.";
-  $("aiopsDerived").innerHTML=R.aiTowers.length?`<b>${fmt(R.ai2,2)} FTE</b> at 1:${R.ratio} for ${esc(listNames(R.aiTowers))}. Change which towers have AIOps, or the ratio, in Step 2.`:"No tower has AIOps in scope, so the POD is added in full. Set AIOps per tower in Step 2.";
+  $("aiopsDerived").innerHTML=R.aiTowers.length?`<b>${fmt(R.ai2,2)} FTE</b> at 1:${R.ratio} for ${esc(listNames(R.aiTowers))}.${esc(aiBasisText(R))} Change which towers have AIOps, or the ratio, in Step 2.`:"No tower has AIOps in scope, so the POD is added in full. Set AIOps per tower in Step 2.";
   const nR=S.risks.s4.filter(r=>r.on&&+r.pct).length;
   let h="";
   h+=wstep("1","Support team from the work",fmt(R.runTeam,2),`steps 2 and 5 without AI engineers: ${fmt(R.sub3,2)} − ${fmt(R.ai2,2)}`);
@@ -5789,10 +5916,22 @@ function renderS7(){
   $("termSeg").innerHTML=[1,2,3,4,5].map(n=>`<button type="button" data-term="${n}" aria-pressed="${S.term===n}">${n} year${n>1?"s":""}</button>`).join("");
   $("savePct").value=S.savePct==null?"":S.savePct;
   {const PRd=prodOf();$("prodOn").checked=PRd.on;$("prodPct").value=PRd.pct;$("prodFrom").value=String(Math.min(4,PRd.from));$("prodBase").value=PRd.base}
-  const PF=pfOf();$("pfReduce").value=PF.realize.reduce;$("pfRedeploy").value=PF.realize.redeploy;$("pfCommit").value=PF.realize.commit;
-  $("pfTable").innerHTML=USECASES.map(u=>{const c=PF.uc[u.id];return `<tr data-uc="${u.id}"><td><input type="checkbox" id="uc-${u.id}" data-ucf="on" ${c.on?"checked":""} aria-label="${esc(u.n)}"></td><td class="loc-name"><label for="uc-${u.id}">${esc(u.n)}</label>${u.kind==="agentic"?`<small>agentic</small>`:""}${u.pre.length?`<small>needs ${u.pre.map(x=>USECASES.find(v=>v.id===x).n).join(", ")}</small>`:""}</td><td>${u.tier}</td><td class="r num">${ucEff(u,c)}</td><td class="r"><input type="number" data-ucf="defl" min="0" max="50" step="0.5" value="${c.defl}" style="width:70px" aria-label="${esc(u.n)} deflection %"></td><td><select data-ucf="start" aria-label="${esc(u.n)} live from"><option value="0" ${+c.start?"":"selected"}>Scenario default</option>${[1,2,3,4,5].map(n=>`<option value="${n}" ${+c.start===n?"selected":""}>Year ${n}</option>`).join("")}</select></td><td class="r"><input type="number" data-ucf="ramp" min="0" max="36" step="1" value="${c.ramp}" style="width:64px" aria-label="${esc(u.n)} ramp months"></td><td>${u.kind==="agentic"?`<select data-ucf="auto" aria-label="${esc(u.n)} autonomy">${AUTO_LEVELS.map(([k,l,d])=>`<option value="${k}" ${(c.auto||"approve")===k?"selected":""} title="${esc(d)}">${l}</option>`).join("")}</select>`:""}</td></tr>`}).join("");
+  const PF=pfOf(), PL=ucList(PF);$("pfReduce").value=PF.realize.reduce;$("pfRedeploy").value=PF.realize.redeploy;$("pfCommit").value=PF.realize.commit;
+  $("pfTable").innerHTML=PL.map(u=>{const c=PF.uc[u.id];return `<tr data-uc="${u.id}"><td><input type="checkbox" id="uc-${u.id}" data-ucf="on" ${c.on?"checked":""} aria-label="${esc(u.n)}"></td><td class="loc-name"><label for="uc-${u.id}">${esc(u.n)}</label>${u.kind==="agentic"?`<small>agentic</small>`:""}${u.pre.length?`<small>needs ${u.pre.map(x=>PL.find(v=>v.id===x).n).join(", ")}</small>`:""}</td><td>${u.tier}</td><td class="r">${u.fromCat?`<input type="number" data-ucf="effort" min="0" step="any" value="${c.effort>0?c.effort:""}" placeholder="${fmt(u.days,1)}" style="width:70px" aria-label="${esc(u.n)} build engineer-days">`:`<span class="num">${ucEff(u,c)}</span>`}</td><td class="r">${u.fromCat?`<input type="number" data-ucf="dur" min="1" max="365" step="any" value="${c.dur>0?c.dur:""}" placeholder="${fmt(u.dur,1)}" style="width:70px" aria-label="${esc(u.n)} duration in calendar days">`:"–"}</td><td class="r"><input type="number" data-ucf="defl" min="0" max="50" step="0.5" value="${c.defl}" style="width:70px" aria-label="${esc(u.n)} deflection %"></td><td><select data-ucf="start" aria-label="${esc(u.n)} live from"><option value="0" ${+c.start?"":"selected"}>Scenario default</option>${[1,2,3,4,5].map(n=>`<option value="${n}" ${+c.start===n?"selected":""}>Year ${n}</option>`).join("")}</select></td><td class="r"><input type="number" data-ucf="ramp" min="0" max="36" step="1" value="${c.ramp}" style="width:64px" aria-label="${esc(u.n)} ramp months"></td><td>${u.kind==="agentic"?`<select data-ucf="auto" aria-label="${esc(u.n)} autonomy">${AUTO_LEVELS.map(([k,l,d])=>`<option value="${k}" ${(c.auto||"approve")===k?"selected":""} title="${esc(d)}">${l}</option>`).join("")}</select>`:""}</td></tr>`}).join("");
   $("cont2").value=S.cont2==null?"":S.cont2;
   $("protectFloor").checked=S.protectFloor!==false;
+}
+/* a catalogue estimate sizes the AI engineers from the ratio and the build plan; this is the sentence that says which one is used */
+const PL2=pf=>ucList(pf);
+function aiPlanWarn(R){
+  if(!R.aiPlan)return "";
+  const late=R.aiPlan.slice(1).map((y,i)=>({n:i+2,f:y.fte})).filter(x=>!R.aiBO&&x.f>R.ai2+1e-9);
+  return late.length?`<br><span style="color:var(--risk)">With the AI engineers kept for the whole term at the Year 1 figure (${fmt(R.ai2,2)} FTE), Year ${late.map(x=>x.n+" needs "+fmt(x.f,2)).join(", Year ")}. Turn on "AI engineers build only" or stagger the start years.</span>`:` The build plan fits within the AI engineers each year.`;
+}
+function aiBasisText(R){
+  if(!R.aiPlan)return "";
+  const b=R.aiPlan[0].fte, r=R.aiRatioFte;
+  return b>r+1e-9?` The Year 1 build plan needs ${fmt(b,2)} FTE, more than the ratio's ${fmt(r,2)}, so the build plan sets it.`:` The Year 1 build plan needs ${fmt(b,2)} FTE, no more than the ratio's ${fmt(r,2)}, so the ratio sets it.`;
 }
 function updateShape(){
   const run=R.shapeRun, fin=R.shapeY.base, kindTag=r=>r.kind==="cross"?`<small>cross-cutting</small>`:r.kind==="mgmt"?`<small>management</small>`:r.kind==="xform"?`<small>transformation</small>`:r.kind==="special"?`<small>special role</small>`:"";
@@ -5843,9 +5982,22 @@ function updateS7(){
   document.querySelectorAll("[data-pfm]").forEach(b=>b.setAttribute("aria-pressed",String(P.mode===b.dataset.pfm)));
   $("saveField").hidden=pfm;$("pfPanel").hidden=!pfSel;
   if($("pfFrom"))$("pfFrom").value=String(P.from);
-  if($("aiBuildOnly")){$("aiBuildOnly").checked=S.aiBuildOnly===true;$("aiBuildHint").textContent=R.ai2>0?(S.aiBuildOnly===true?`AI engineers (${fmt(R.ai2,2)} FTE in Year 1) stay through Year ${R.aiEnd}, the last year a switched-on use case starts building, and are not in the team after that. This assumes the support team runs and tunes the use cases (proposed).`:`AI engineers (${fmt(R.ai2,2)} FTE in Year 1) stay in the team for the whole term, as the old method did. Tick this to take them out after the build.`):"No tower has AIOps in scope, so there are no AI engineers."}
-  document.querySelectorAll('#pfTable [data-ucf="start"]').forEach(sel=>{const o=sel.options[0],u=USECASES.find(x=>x.id===sel.closest("tr").dataset.uc);if(o)o.textContent=`Same as all (Year ${P.aiFrom+((u&&u.wave)||0)})`});
+  if($("aiBuildOnly")){$("aiBuildOnly").checked=S.aiBuildOnly===true;$("aiBuildHint").textContent=R.ai2>0?(S.aiBuildOnly===true&&R.aiPlan?`AI engineers follow the build plan year by year (${R.aiYear.slice(0,Math.min(5,R.aiEnd)).map(v=>fmt(v,2)).join(", ")} FTE in Years 1 to ${Math.min(5,R.aiEnd)}), the larger of the ratio and the build, and are not in the team after Year ${R.aiEnd}, the last year a switched-on use case starts building. This assumes the support team runs and tunes the use cases (proposed).`:S.aiBuildOnly===true?`AI engineers (${fmt(R.ai2,2)} FTE in Year 1) stay through Year ${R.aiEnd}, the last year a switched-on use case starts building, and are not in the team after that. This assumes the support team runs and tunes the use cases (proposed).`:`AI engineers (${fmt(R.ai2,2)} FTE in Year 1) stay in the team for the whole term, as the old method did. Tick this to take them out after the build.`):"No tower has AIOps in scope, so there are no AI engineers."}
+  document.querySelectorAll('#pfTable [data-ucf="start"]').forEach(sel=>{const o=sel.options[0],u=ucList(P).find(x=>x.id===sel.closest("tr").dataset.uc);if(o)o.textContent=`Same as all (Year ${P.aiFrom+((u&&u.wave)||0)})`});
   $("pfmHint").textContent=pfm?"Savings come from the use cases the AI engineers build (panel below).":pfSel?`No tower has AIOps in scope, so the scenario percentage (${R.savePct}% a year) is used for now. Turn AIOps on for a tower in Step 2 to use the use cases.`:`A flat ${R.savePct}% a year from Year 2 (Scenario ${R.sc} target ${R.SC.savings}), whether or not AIOps is in scope.`;
+  if($("pfCatField"))$("pfCatField").hidden=P.cat||!pfSel;
+  if($("pfBuildBox")){
+    $("pfBuildBox").hidden=!(P.cat&&pfSel&&R.aiPlan);
+    {const bq=cleanBU(S.bu);if(document.activeElement!==$("pfFoundDays"))$("pfFoundDays").value=bq.foundDays;if(document.activeElement!==$("pfFoundDur"))$("pfFoundDur").value=bq.foundDur}
+    if(R.aiPlan){
+      const nm=id=>id==="foundation"?"the foundation":id==="work"?"the year's total work":(PL2(P).find(u=>u.id===id)||{n:id}).n;
+      const row=(l,f,b)=>`<tr${b?' class="tot"':""}><td>${b?"<b>"+l+"</b>":l}</td>${R.aiPlan.map((y,i)=>`<td class="r num" style="${i+1>T?"opacity:.45":""}">${b?"<b>"+f(y,i)+"</b>":f(y,i)}</td>`).join("")}</tr>`;
+      $("pfBuildPlan").innerHTML=row("Builds starting",y=>y.count)+row("Engineer-days",y=>fmt(y.days,1))+row("Biggest single build, people",y=>fmt(y.intensity,2))+row("Year's work, people",y=>fmt(y.work,2))
+        +row("Build plan, FTE",y=>fmt(y.fte,2))+row("Framework ratio, FTE",()=>fmt(R.aiRatioFte,2))+row("AI engineers on the team, FTE",(y,i)=>fmt(R.aiYear[i]>0?R.aiYear[i]:0,2),true)
+        +`<tr><td>Build plan set by</td>${R.aiPlan.map(y=>`<td class="r">${y.setBy?esc(nm(y.setBy)):"–"}${y.over?" (longer than the year)":""}</td>`).join("")}</tr>`;
+    }
+  }
+  if($("pfBuildTh"))$("pfBuildTh").textContent=P.cat?"Build, engineer-days":"Build, person-weeks";
   if(pfSel){
     const act=P.items.filter(i=>i.on), missing=act.filter(i=>i.u.pre.some(x=>!act.some(a=>a.u.id===x)));
     document.querySelectorAll("#pfTable tr").forEach(tr=>{const it=P.items.find(i=>i.u.id===tr.dataset.uc);tr.style.opacity=it.inScope?"":".45";tr.title=it.inScope?"":`No ${it.u.tier} effort on a tower with AIOps in scope`});
@@ -5872,7 +6024,7 @@ function updateS7(){
     $("pfVerdict").innerHTML=!R.aiTowers.length?`<b>No tower has AIOps in scope, so no use case can be built.</b> The scenario percentage is used until you turn AIOps on for a tower in Step 2.`
       :`<b>By Year ${T}: ${fmt(P.years[T-1].gross,1)} FTE freed</b> on ${fmt(P.tierFte.L2,1)} L2 and ${fmt(P.tierFte.L3,1)} L3 FTE of AIOps towers (ceiling ${fmt(P.ceiling*100,0)}%). ${T>1?`That is about ${fmt(eq,1)}% a year off the team, against the Scenario ${R.sc} target of ${R.SC.savings}.`:""}
         <br>Net of the ${fmt(R.ai2,1)} AI engineers who build them: <b>${sgn(P.years[T-1].gross-R.ai2,1)} FTE</b> by Year ${T}${P.years[T-1].gross<R.ai2?" (the use cases don't yet pay for the engineers; add use cases, or reconsider the AIOps ratio)":""}.
-        ${maxBuild>P.capacity?`<br><span style="color:var(--risk)">Build effort starting in one year (up to ${maxBuild} person-weeks) is more than the ${fmt(R.ai2,1)} AI engineers can build in a year (${fmt(P.capacity,0)} person-weeks at ${BUILD_PW} each). Stagger the start years or add AI engineers.</span>`:` The AI engineers (${fmt(R.ai2,1)} FTE, ${fmt(P.capacity,0)} person-weeks a year) can build what starts each year.`}
+        ${P.cat?aiPlanWarn(R):maxBuild>P.capacity?`<br><span style="color:var(--risk)">Build effort starting in one year (up to ${maxBuild} person-weeks) is more than the ${fmt(R.ai2,1)} AI engineers can build in a year (${fmt(P.capacity,0)} person-weeks at ${BUILD_PW} each). Stagger the start years or add AI engineers.</span>`:` The AI engineers (${fmt(R.ai2,1)} FTE, ${fmt(P.capacity,0)} person-weeks a year) can build what starts each year.`}
         ${missing.length?`<br><span style="color:var(--risk)">Prerequisites not selected for: ${missing.map(i=>esc(i.u.n)).join(", ")}.</span>`:""}`;
   }
   const nR=S.risks.s7.filter(r=>r.on&&+r.pct).length;
@@ -6449,6 +6601,10 @@ document.addEventListener("click",e=>{
   else if(d.tvol){twr(t).vol=d.tvol==="1";renderS2();update();}
   else if(d.ocm){S.ocMode=d.ocm;update();}
   else if(d.pfm){S.aiopsPf=pfOf();S.aiopsPf.mode=d.pfm;update();}
+  else if(t.id==="pfToCat"){
+    if(!confirm("Switch to the 29-entry catalogue?\n\nThe use cases, their deflection figures and start years are reset to the catalogue defaults. The all-live-from year and the split of freed capacity are kept. The team numbers will change."))return;
+    const o=pfOf(), n=pfDefaults(true);n.mode=o.mode;n.from=o.from;n.realize=o.realize;S.aiopsPf=n;renderS7();update();
+  }
   else if(d.ttl){twr(t).tktLevel=d.ttl;renderS2();update();}
   else if(d.tlev){twr(t).levels=d.tlev;renderS2();update();}
   else if(d.town){const o=OWN_PRESETS.find(x=>x[0]===d.town);twr(t).own={...o[2]};renderS2();update();}
@@ -6548,12 +6704,13 @@ document.addEventListener("input",e=>{
   if(t.id==="sparePct"){const v=+t.value;if(v>=0&&v<=80){S.sparePct=v;update()}return}
   if(d.tn){if(t.value===""){twr(t)[d.tn]=null;update()}else{const v=+t.value;if(v>=0){twr(t)[d.tn]=v;update()}}return}
   if(t.id==="aiBuildOnly"){S.aiBuildOnly=t.checked;update();return}
+  if(t.id==="pfFoundDays"||t.id==="pfFoundDur"){const v=parseFloat(t.value);if(!(v>=0))return;S.bu=cleanBU(S.bu);if(t.id==="pfFoundDays")S.bu.foundDays=Math.min(500,v);else S.bu.foundDur=Math.max(1,Math.min(365,v));update();return}
   if(t.id==="pfFrom"){S.aiopsPf=pfOf();S.aiopsPf.from=+t.value;update();return}
   if(t.id==="prodOn"){S.prod=Object.assign({},prodOf(),{on:t.checked});update();return}
   if(t.id==="prodPct"){const v=parseFloat(t.value);if(!(v>=0))return;S.prod=Object.assign({},prodOf(),{pct:Math.min(30,v)});update();return}
   if(t.id==="prodFrom"){S.prod=Object.assign({},prodOf(),{from:+t.value});update();return}
   if(t.id==="prodBase"){const v=parseFloat(t.value);if(!(v>=0))return;S.prod=Object.assign({},prodOf(),{base:Math.min(15,v)});update();return}
-  if(d.ucf){const id=t.closest("tr").dataset.uc;S.aiopsPf=pfOf();const c=S.aiopsPf.uc[id];if(d.ucf==="on")c.on=t.checked;else if(d.ucf==="auto")c.auto=t.value;else c[d.ucf]=Math.max(0,+t.value||0);update();return}
+  if(d.ucf){const id=t.closest("tr").dataset.uc;S.aiopsPf=pfOf();const c=S.aiopsPf.uc[id];if(d.ucf==="on")c.on=t.checked;else if(d.ucf==="auto")c.auto=t.value;else if(d.ucf==="effort"||d.ucf==="dur")c[d.ucf]=t.value===""?null:Math.max(0,+t.value||0);else c[d.ucf]=Math.max(0,+t.value||0);update();return}
   if(["pfReduce","pfRedeploy","pfCommit"].includes(t.id)){S.aiopsPf=pfOf();S.aiopsPf.realize[{pfReduce:"reduce",pfRedeploy:"redeploy",pfCommit:"commit"}[t.id]]=Math.max(0,Math.min(100,+t.value||0));update();return}
   if(d.tier){const tw=twr(t);tw.own={...ownOf(tw),[d.tier]:t.value};renderS2();update();return}
   if(d.tav){const tw=twr(t);tw.avail=t.value===""?null:+t.value;tw.slaTier="";t.closest(".tower").querySelectorAll("[data-tsla]").forEach(b=>b.setAttribute("aria-pressed","false"));update();return}
@@ -6713,7 +6870,7 @@ function summary(){
   R.termRows.forEach(t=>L.push(`| ${t.T} yr${t.T>1?"s":""}${t.T===R.term?" (selected)":""} | ${[0,1,2,3,4].map(i=>i<t.T?fmt(R.years[i].fte,1):"–").join(" | ")} | ${fmt(t.sum,1)} | ${fmt(t.avg,2)} | ${t.T===1?"–":"−"+fmt(t.vs1*100,1)+"%"} |`));
   L.push("",$("termVerdict").textContent);
   if(R.prod.on)L.push("",$("prodVerdict").textContent);
-  if(R.pf.active){L.push("","### AIOps use-case portfolio","","| Use case | Level | Build pw | Deflection % | Live from | Ramp mo |","|---|---|---|---|---|---|");R.pf.items.filter(i=>i.on).forEach(i=>L.push(`| ${i.u.n} | ${i.u.tier} | ${i.u.effort} | ${i.c.defl} | Year ${i.startY} | ${i.c.ramp} |`));L.push("","| Year | L2 defl. | L3 defl. | FTE freed | Reduced | Redeployed | Committed |","|---|---|---|---|---|---|---|");R.pf.years.forEach(v=>L.push(`| ${v.n} | ${fmt(v.dL2*100,1)}% | ${fmt(v.dL3*100,1)}% | ${fmt(v.gross,2)} | ${fmt(v.reduce,2)} | ${fmt(v.redeploy,2)} | ${fmt(v.commit,2)} |`));L.push("","**When each use case takes effect** (deflection in that year's team)","",`| Use case | Live from | ${R.pf.years.map(v=>"Year "+v.n).join(" | ")} |`,`|---|---|${R.pf.years.map(()=>"---").join("|")}|`);R.pf.items.filter(i=>i.on).forEach(i=>L.push(`| ${i.u.n} | Year ${i.startY} | ${R.pf.years.map(v=>v.uc[i.u.id]>0?fmt(v.uc[i.u.id]*100,1)+"%":"–").join(" | ")} |`));}
+  if(R.pf.active){L.push("","### AIOps use-case portfolio","","| Use case | Level | Build | Deflection % | Live from | Ramp mo |","|---|---|---|---|---|---|");R.pf.items.filter(i=>i.on).forEach(i=>L.push(`| ${i.u.n} | ${i.u.tier} | ${i.u.fromCat?fmt(i.u.days,1)+" d":i.u.effort} | ${i.c.defl} | Year ${i.startY} | ${i.c.ramp} |`));L.push("","| Year | L2 defl. | L3 defl. | FTE freed | Reduced | Redeployed | Committed |","|---|---|---|---|---|---|---|");R.pf.years.forEach(v=>L.push(`| ${v.n} | ${fmt(v.dL2*100,1)}% | ${fmt(v.dL3*100,1)}% | ${fmt(v.gross,2)} | ${fmt(v.reduce,2)} | ${fmt(v.redeploy,2)} | ${fmt(v.commit,2)} |`));L.push("","**When each use case takes effect** (deflection in that year's team)","",`| Use case | Live from | ${R.pf.years.map(v=>"Year "+v.n).join(" | ")} |`,`|---|---|${R.pf.years.map(()=>"---").join("|")}|`);R.pf.items.filter(i=>i.on).forEach(i=>L.push(`| ${i.u.n} | Year ${i.startY} | ${R.pf.years.map(v=>v.uc[i.u.id]>0?fmt(v.uc[i.u.id]*100,1)+"%":"–").join(" | ")} |`));}
   if(R.trans.ktW+R.trans.parW){const T=R.trans;L.push("","### Transition (one-off, before service start)",`- Knowledge transfer ${T.ktW} weeks × ${fmt(T.ktP*100,0)}% of the Year 1 team: ${fmt(T.kt,1)} FTE-months`,`- Parallel run ${T.parW} weeks × full team: ${fmt(T.par,1)} FTE-months`,`- Transition management ${fmt(T.mgr,1)} FTE: ${fmt(T.mg,1)} FTE-months`,`- **Transition effort ${fmt(T.total,1)} FTE-months**, average ${fmt(T.avg,1)} FTE, peak ${fmt(T.peak,1)} FTE`);}
   {const Y=R.shapeY.years.slice(0,R.term);L.push("",`## ${PARTS_SHORT[3]} · Step ${STEPNO[14]} · Team shape by year (DAMO roles guidance map)`,"",`| Role | ${Y.map(y=>"Year "+y.n).join(" | ")} |`,`|---|${Y.map(()=>"---").join("|")}|`);
    R.shapeY.base.rows.forEach(r=>L.push(`| ${r.name} | ${Y.map(y=>fmt(y.by[r.id],2)).join(" | ")} |`));
