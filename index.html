@@ -3854,7 +3854,22 @@ function runSelfTests(){
     add("Bottom-up review: role names that differ only by case or spacing are one role, and the floor applies","one role named as the floor spells it, 140 h = 1.0 FTE needed, held at the floor of 2.0",`${rr.roleList.join("|")}: needs ${fmt(rr.years[0].req[rr.roleList[0]],2)}, proposed ${fmt(rr.years[0].prop[rr.roleList[0]],2)}`,rr.roleList.length===1&&rr.roleList[0]==="L2 Engineer"&&near(rr.years[0].req["L2 Engineer"],1)&&near(rr.years[0].prop["L2 Engineer"],2),"invariant");
     const row=buCsvRow(["=SUM(1)","-0.50","a,b","@x","ok"]);
     add("Bottom-up review: the CSV export cannot run as a formula, and keeps plain numbers","text starting = or @ gets an apostrophe; -0.50 and commas are untouched",row,row==="'=SUM(1),-0.50,\"a,b\",'@x,ok","invariant");
-    add("Bottom-up review: a bottom-up estimate writes no tower summary for the Library","the Library block is empty in bottom-up and present in tower",`bottom-up ${withState(testState(st=>{st.method="bottomup"}),()=>libraryBlock())===null?"null":"filled"}`,withState(testState(st=>{st.method="bottomup"}),()=>libraryBlock())===null,"invariant");
+    {
+      const mk=o=>cleanActivity(Object.assign({id:"a",tower:"AMS",qty:1400,freq:1,hpu:1,role1:"L2 engineer",lever:0,ucs:[]},o));
+      const acts=[mk({id:"a1"}),mk({id:"a2",tower:"IMS",qty:140,role1:"Platform administrator"}),mk({id:"a3",tower:"AMS",qty:70,role1:"Service delivery lead"}),mk({id:"a4",tower:"DMS",qty:140,role1:"Data scientist"})];
+      const mkSt=(mod)=>testState(st=>{st.method="bottomup";st.tz=0;st.start=0;st.hours=16;st.days=5;Object.assign(st.bu,{effPct:100,hyperPct:0,step:0.5,term:{core:3,option:0},activities:acts});if(mod)mod(st)});
+      const blk=withState(mkSt(),()=>libraryBlock()), tot=withState(mkSt(),()=>computeBU().years[0].total), pay=withState(mkSt(),()=>handoffPayload());
+      const sumT=Object.values(blk.team).reduce((x,v)=>x+v,0);
+      add("Bottom-up Library hand-off: Year 1 team is mapped to the Library's roles and adds up to the estimate","L2 engineers on the application tower, a platform admin, a lead and a typed role on the data tower, 12.5 FTE in all",`${Object.entries(blk.team).map(([k,v])=>k+" "+v).join("; ")} = ${fmt(sumT,2)} (estimate ${fmt(tot,2)})`,near(sumT,tot,0.011)&&Object.keys(blk.team).every(k=>LIB_ROLES.includes(k))&&blk.team["System Support Engineer"]===10&&blk.team["Infra Support Engineer"]===1&&blk.team["Service Delivery Manager"]===0.5&&blk.team["Data Ops Engineer"]===1,"invariant");
+      add("Bottom-up Library hand-off: towers, term, years and empty size fields","towers with hours only, 3 years, applications and tickets left empty, a note says so",`${blk.towers.join(",")}, ${blk.term} years, ${blk.years.join("/")}, apps ${blk.apps}, tickets ${blk.tickets}`,blk.towers.join()==="AMS,IMS,DMS"&&blk.term===3&&blk.years.length===3&&near(blk.years[0],tot,0.011)&&blk.apps===0&&blk.tickets===0&&blk.assumptions.some(t=>/Applications and tickets/.test(t))&&typeof blk.confidence==="number","agreed");
+      add("Bottom-up Library hand-off: every mapped role is written into the assumptions, so the person submitting can correct it","L2 engineer, Platform administrator and the typed Data scientist role are all named",blk.assumptions.filter(t=>/^Roles are mapped/.test(t)||/^\(continued\)/.test(t)).join(" | "),(()=>{const t=blk.assumptions.join(" ");return /L2 engineer to System Support Engineer/.test(t)&&/Platform administrator to Infra Support Engineer/.test(t)&&/Data scientist to Data Ops Engineer/.test(t)&&blk.assumptions.every(a=>a.length<=200)})(),"agreed");
+      add("Bottom-up Library hand-off: coverage is the Library's nearest choice and says when it is not exact","16x5 stays 16x5; 18x5 becomes 16x5, 12x7 becomes 16x5, 24x7 stays; 9x5 becomes 12x5",`${libCoverage(16,5)}, ${libCoverage(18,5)}, ${libCoverage(12,7)}, ${libCoverage(24,7)}, ${libCoverage(9,5)}; block ${blk.coverage}`,libCoverage(16,5)==="16x5"&&libCoverage(18,5)==="16x5"&&libCoverage(12,7)==="16x5"&&libCoverage(24,7)==="24x7"&&libCoverage(24,5)==="24x5"&&libCoverage(9,5)==="12x5"&&blk.coverage==="16x5"&&!blk.assumptions.some(t=>/nearest Library option/.test(t)),"agreed");
+      const odd=withState(mkSt(st=>{st.hours=18}),()=>libraryBlock());
+      add("Bottom-up Library hand-off: a window that is not a Library choice is noted","18x5 is sent as 16x5 and the note says so",`${odd.coverage}: ${odd.assumptions.find(t=>/nearest Library option/.test(t))}`,odd.coverage==="16x5"&&odd.assumptions.some(t=>/Coverage 18x5 is shown as 16x5/.test(t)),"agreed");
+      const uc=withState(mkSt(st=>{st.bu.activities=[mk({id:"u1",lever:50,ucs:["UC-01","UC-05"]})];st.bu.uc={"UC-01":{on:true,start:1,effort:null},"UC-05":{on:true,start:2,effort:null}}}),()=>libraryBlock());
+      add("Bottom-up Library hand-off: use cases are mapped only where clear, and the rest keep their names in the notes","UC-01 becomes Auto ticket triage and routing, UC-05 goes in as Other and is named; deflection is a share of the baseline",`${uc.aiops.map(a=>a.uc+" from "+a.from+" "+a.deflection+"%").join("; ")}`,uc.aiops.length===2&&uc.aiops[0].uc==="Auto ticket triage and routing"&&uc.aiops[0].from===1&&uc.aiops[1].uc==="Other"&&uc.aiops[1].from===2&&uc.aiops.every(a=>a.deflection>=0&&a.deflection<=100)&&uc.aiops[0].deflection>0&&uc.assumptions.some(t=>/UC-05 Post-incident review generation \(from Year 2\)/.test(t)),"agreed");
+      add("Bottom-up Library hand-off: the hand-off link has a payload, and an empty estimate has none","a payload with the library block, status and version; no activities means no team, so no payload",`${pay?Object.keys(pay).join(","):"none"}; empty ${withState(testState(st=>{st.method="bottomup"}),()=>handoffPayload())===null?"none":"some"}`,!!pay&&!!pay.library&&pay.library.method==="bottomup"&&withState(testState(st=>{st.method="bottomup"}),()=>handoffPayload())===null,"invariant");
+    }
   }
   /* coverage and locations in bottom-up (Phase A). baseTeamOf must give exactly what compute() gives for the same window. */
   {
@@ -4411,8 +4426,8 @@ function renderMethod(){
     +card("bottomup","Bottom-up (activity based)","Sizes every RFP activity from its driver, quantity and hours, then releases hours by use case. Needs the activity list and the volume drivers.",(nA?`${nA} ${nA===1?"activity":"activities"} in this estimate`:"No activities yet")+found(xA,"activity","activities"));
   const sh=$("buShared1");if(sh)sh.hidden=!isBU();
   $("methodSub").textContent=cur==="bottomup"?"Bottom-up is on":"Service tower based is on";
-  /* the tower summaries and the Library hand-off read the tower build-up; the bottom-up method has its own export */
-  [["dlBtn",1],["mCust",1],["mXls",1],["copyBtn",1],["libBtn",1],["mBuCsv",0]].forEach(([id,tw])=>{const el=$(id);if(el)el.style.display=(tw?isBU():!isBU())?"none":""});
+  /* the tower summaries read the tower build-up; the bottom-up method has its own export. The Library hand-off works in both methods. */
+  [["dlBtn",1],["mCust",1],["mXls",1],["copyBtn",1],["mBuCsv",0]].forEach(([id,tw])=>{const el=$(id);if(el)el.style.display=(tw?isBU():!isBU())?"none":""});
   const b=$("methodBtn");if(b)b.innerHTML=`Sizing method: ${cur==="bottomup"?"Bottom-up":"Service tower"}<small>Switch to ${cur==="bottomup"?"service tower based":"bottom-up (activity based)"}</small>`;
 }
 /* ---------- bottom-up: activities from the starter library and from documents ----------
@@ -6478,8 +6493,71 @@ async function saveOut(name,data,type,okMsg){
 const slug=()=>(S.deal||"DAMO").replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"")||"DAMO";
 /* A short, anonymisable summary of the estimate for the Prism Library: scale, team by role, years, AIOps use cases and assumptions.
    The Library reads this block instead of re-running the engine. It carries no customer name. */
+/* ---------- the Library summary for a bottom-up estimate ----------
+   The Library has 16 roles, four towers, a few use cases and four coverage choices, and it drops anything else. So each bottom-up role, use case
+   and coverage is mapped here, and the mapping is written into the assumptions, where the person who submits it can see it and correct it.
+   Applications and tickets a month are not part of a bottom-up estimate, so they are left empty and the Library marks the entry incomplete. */
+const LIB_ROLES=["System Support Engineer","Product Support Engineer","Infra Support Engineer","Data Ops Engineer","AIOps Engineer","Developer","Infra Engineer","Data Engineer","AI/ML Engineer","Quality Analyst","Business Analyst","Mobile Developer","Service Reliability Engineer","Solution Architect","Service Delivery Manager","Transformation engineers"];
+const LIB_TOWERS=["AMS","IMS","DMS","AI"];
+const LIB_TOWER_ROLE={AMS:"System Support Engineer",IMS:"Infra Support Engineer",DMS:"Data Ops Engineer",AI:"AIOps Engineer"};
+/* roles with a clear Library equivalent. Any other role (L1.5, L2 and L3 engineers, and roles typed by hand) takes the support role of the tower it works on */
+const LIB_ROLE_MAP={"service delivery lead":"Service Delivery Manager","technical lead":"Solution Architect","platform administrator":"Infra Support Engineer","database administrator":"Data Ops Engineer","data engineer":"Data Engineer","sre":"Service Reliability Engineer","security analyst":"Infra Support Engineer","release engineer":"Infra Engineer","ai engineer":"AIOps Engineer","knowledge analyst":"Business Analyst"};
+/* only the clear matches; every other use case goes in as "Other", with its name kept in the assumptions */
+const LIB_UC_MAP={"UC-01":"Auto ticket triage and routing","UC-17":"Auto ticket triage and routing","UC-03":"Knowledge-base answers","UC-15":"Knowledge-base answers","UC-23":"Knowledge-base answers","UC-18":"Alert noise reduction","UC-02":"Log and RCA summarisation","UC-16":"Log and RCA summarisation","UC-19":"Log and RCA summarisation","UC-09":"Self-service chatbot"};
+const LIB_COVS=[["12x5",60],["16x5",80],["24x5",120],["24x7",168]];
+/* the Library's coverage choice with the nearest hours a week */
+function libCoverage(hours,days){const w=Math.min(24,Math.max(0,hours))*Math.max(0,days);return LIB_COVS.reduce((b,c)=>Math.abs(c[1]-w)<Math.abs(b[1]-w)?c:b)[0]}
+/* a list of short items as notes of at most 190 characters each (the Library keeps 200), at most four notes */
+function libNotes(prefix,items){
+  const out=[];let cur=prefix;
+  items.forEach(it=>{const add=(cur===prefix?" ":"; ")+it;if(cur.length+add.length>190&&cur!==prefix){out.push(cur+".");cur="(continued)"+" "+it}else cur+=add});
+  if(cur!==prefix)out.push(cur+".");
+  return out.slice(0,4);
+}
+function buLibraryBlock(){
+  try{
+    const r=computeBU(), y=r.years[0], N=r.N, last=r.years[r.years.length-1], r2=v=>Math.round(v*100)/100;
+    const lower=v=>String(v||"").trim().replace(/\s+/g," ").toLowerCase();
+    /* Year 1 hours by tower, overall and for each role, so a generic engineer role goes with the tower it works on */
+    const byRole={}, byTower={};
+    r.acts.forEach(a=>{
+      const ya=y.act[a.id]; if(!ya||!ya.on||!LIB_TOWERS.includes(a.tower))return;
+      const h=ya.hours+ya.hyper; if(!(h>0))return;
+      byTower[a.tower]=(byTower[a.tower]||0)+h;
+      const s1=a.share1/100, k1=lower(a.role1)||"unassigned", k2=a.role2?lower(a.role2):k1;
+      [[k1,s1],[k2,1-s1]].forEach(([k,sh])=>{if(sh>0){const o=byRole[k]||(byRole[k]={});o[a.tower]=(o[a.tower]||0)+h*sh}});
+    });
+    const top=o=>Object.entries(o||{}).sort((p,q)=>q[1]-p[1])[0];
+    const mainTower=(top(byTower)||["AMS"])[0], support=LIB_TOWER_ROLE[mainTower];
+    const team={}, mapped=[], add=(role,v)=>{if(v>1e-9)team[role]=(team[role]||0)+v};
+    Object.keys(y.prop).forEach(k=>{
+      const v=y.prop[k]; if(!(v>0))return;
+      const lk=lower(k), lib=LIB_ROLE_MAP[lk]||LIB_TOWER_ROLE[(top(byRole[lk])||[mainTower])[0]];
+      add(lib,v); const m=`${k} to ${lib}`; if(!mapped.includes(m))mapped.push(m);
+    });
+    add(support,y.topupFte); add("Service Delivery Manager",y.sdmFte); add(support,y.contFte); add("AIOps Engineer",y.sepBuild);
+    Object.keys(team).forEach(k=>{team[k]=r2(team[k])});
+    /* coverage: the Library offers four, so the nearest is used and said */
+    const reqH=Math.min(24,Math.round(reqHoursOf(S))), days=+S.days||0, cov=libCoverage(reqH,days), exact=reqH+"x"+days;
+    /* use cases: the share of the last year's baseline hours that each one releases */
+    const baseH=r.acts.reduce((t,a)=>{const ya=last.act[a.id];return t+(ya&&ya.on?ya.base*ya.ix:0)},0);
+    const ucIn=r.ucOn.filter(c=>r.ucs[c.cat].start<=N).slice(0,20);
+    const aiops=ucIn.map(c=>({uc:LIB_UC_MAP[c.cat]||"Other",from:r.ucs[c.cat].start,deflection:baseH>0?Math.min(100,Math.max(0,Math.round((last.ucRel[c.cat]||0)/baseH*1000)/10)):0}));
+    const notes=[
+      "Applications and tickets a month are not part of a bottom-up estimate, so they are left empty.",
+      ...(exact!==cov?[`Coverage ${exact} is shown as ${cov}, the nearest Library option.`]:[]),
+      ...libNotes("Roles are mapped to the Library's list:",mapped),
+      ...((y.topupFte>0||y.contFte>0)&&support?[`Coverage top-up and contingency are shown as ${support}.`]:[]),
+      ...(y.sepBuild>0?["The separate AI build team is shown as AIOps Engineer."]:[]),
+      ...libNotes("AIOps use cases without a Library equivalent:",ucIn.filter(c=>!LIB_UC_MAP[c.cat]).map(c=>`${c.cat} ${c.n} (from Year ${r.ucs[c.cat].start})`))
+    ];
+    const texts=[];Object.values(S.assumptions||{}).forEach(l=>(l||[]).forEach(a=>{if(a&&a.t&&a.t.trim())texts.push(a.t.trim())}));
+    return {v:1,method:"bottomup",towers:LIB_TOWERS.filter(t=>byTower[t]>0),apps:0,tickets:0,coverage:cov,term:N,team,years:r.years.slice(0,N).map(yy=>r2(yy.total)),
+      confidence:Math.round(buConfidence().score),aiops,assumptions:[...texts,...notes]};
+  }catch(e){return null}
+}
 function libraryBlock(){
-  if(isBU())return null;   /* the Library summary is built from the tower engine */
+  if(isBU())return buLibraryBlock();
   try{
     const nm=Object.fromEntries(GROLES.map(r=>[r[0],r[1]])), Y=R.shapeY;
     const team={};Object.entries(Y.years[0].by).forEach(([id,v])=>{if(v>0.005)team[nm[id]||id]=Math.round(v*100)/100});
